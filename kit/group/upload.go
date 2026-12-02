@@ -37,12 +37,13 @@ const (
 
 var errUploadLength = errors.New("group: the upload does not have the length it announced")
 
-// Upload sends body, n bytes long, to member id as a call to path, on the
-// direct route only, and returns the status and body the app answered. The
+// Upload sends body, n bytes long, to member id as a call to path, directly or
+// over a bridge, and returns the status and body the app answered. The
 // body goes out once the member's app starts to read it, so a refusal before
 // that comes back as one. The app reads ErrStreamBroken where the upload
 // would end if it arrived damaged or other than n bytes long, and so does not
-// keep it. A member reachable through the relay alone gets ErrNotDirect.
+// keep it. A member reachable through a relay that opens no bridge to it gets
+// ErrNotDirect.
 func (g *Group) Upload(ctx context.Context, id, path string, body io.Reader, n int64) (int, []byte, error) {
 	if n < 0 {
 		return 0, nil, errUploadLength
@@ -57,7 +58,7 @@ func (g *Group) Upload(ctx context.Context, id, path string, body io.Reader, n i
 		if relayed && g.down(u, time.Now()) {
 			continue
 		}
-		status, out, uerr := g.uploadTo(ctx, u, id, path, src, n)
+		status, out, uerr := g.uploadTo(ctx, u, id, path, src, n, g.uploader)
 		var untrusted *relay.UntrustedAnswer
 		switch {
 		case uerr == nil:
@@ -73,7 +74,14 @@ func (g *Group) Upload(ctx context.Context, id, path string, body io.Reader, n i
 			err = fmt.Errorf("%w: %w", ErrNotDirect, uerr)
 		}
 	}
-	return 0, nil, err
+	if !relayed {
+		return 0, nil, err
+	}
+	hc, berr := g.bridgeTo(ctx, id)
+	if berr != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrNotDirect, berr)
+	}
+	return g.uploadTo(ctx, bridgeBase, id, path, src, n, hc)
 }
 
 // measured is a reader that counts what was read of it.
@@ -89,7 +97,7 @@ func (m *measured) Read(p []byte) (int, error) {
 }
 
 // uploadTo makes one upload call to target at base.
-func (g *Group) uploadTo(ctx context.Context, base, target, path string, body io.Reader, n int64) (int, []byte, error) {
+func (g *Group) uploadTo(ctx context.Context, base, target, path string, body io.Reader, n int64, hc *http.Client) (int, []byte, error) {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	aead, err := streamAEAD(key)
@@ -145,7 +153,7 @@ func (g *Group) uploadTo(ctx context.Context, base, target, path string, body io
 	req.Header.Set(g.headers.time, now)
 	req.Header.Set(g.headers.call, base64.StdEncoding.EncodeToString(payload))
 	req.Header.Set(g.headers.signature, directSignature(g.peerAuth, g.self, now, payload))
-	resp, err := g.uploader.Do(req)
+	resp, err := hc.Do(req)
 	if serr := settle(); serr != nil {
 		if err == nil {
 			_ = resp.Body.Close()

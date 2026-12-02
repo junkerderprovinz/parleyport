@@ -24,8 +24,8 @@ import (
 	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
 
-// A stream is an answer too large to hold, such as a backup, and goes only on
-// the direct route. The call is an ordinary sealed and signed one. The answer
+// A stream is an answer too large to hold, such as a backup. It goes on the
+// direct route, or over a bridge at the relay when that is the only one. The call is an ordinary sealed and signed one. The answer
 // is a head, sealed and signed like any answer, that gives the length and a
 // fresh key; the body follows in pieces sealed under that key, and an end the
 // member signs over the length and the SHA-256 of the whole. A refusal comes
@@ -57,7 +57,7 @@ const (
 
 // Errors of Stream.
 var (
-	ErrNotDirect    = errors.New("group: a stream goes only directly on the local network, and the member is reachable through the relay alone")
+	ErrNotDirect    = errors.New("group: the member is reachable through the relay alone, and the relay opens no bridge to it")
 	ErrStreamBroken = errors.New("group: the stream broke off or arrived damaged")
 )
 
@@ -91,12 +91,12 @@ func streamAEAD(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// Stream asks member id for path as a stream, on the direct route only, and
+// Stream asks member id for path as a stream, directly or over a bridge, and
 // returns the status and body the app gave. The body of a 200 is the stream:
 // a read fails with ErrStreamBroken once it breaks off, runs past its length
 // or does not match what the member signed, at the latest where it would end.
 // The body of any other status is the member's refusal. A member reachable
-// through the relay alone gets ErrNotDirect. The caller closes the body.
+// through a relay that opens no bridge to it gets ErrNotDirect. The caller closes the body.
 func (g *Group) Stream(ctx context.Context, id, path string) (int, io.ReadCloser, error) {
 	urls, relayed := g.routesTo(id)
 	call := relay.ProxyCall{Method: http.MethodGet, Path: streamPrefix + path}
@@ -108,7 +108,7 @@ func (g *Group) Stream(ctx context.Context, id, path string) (int, io.ReadCloser
 		if relayed && g.down(u, time.Now()) {
 			continue
 		}
-		status, body, serr := g.streamFrom(ctx, u, id, call)
+		status, body, serr := g.streamFrom(ctx, u, id, call, g.streamer)
 		var untrusted *relay.UntrustedAnswer
 		switch {
 		case serr == nil:
@@ -123,12 +123,19 @@ func (g *Group) Stream(ctx context.Context, id, path string) (int, io.ReadCloser
 			err = fmt.Errorf("%w: %w", ErrNotDirect, serr)
 		}
 	}
-	return 0, nil, err
+	if !relayed {
+		return 0, nil, err
+	}
+	hc, berr := g.bridgeTo(ctx, id)
+	if berr != nil {
+		return 0, nil, fmt.Errorf("%w: %w", ErrNotDirect, berr)
+	}
+	return g.streamFrom(ctx, bridgeBase, id, call, hc)
 }
 
 // streamFrom makes one stream call to target at base and reads as far as the
 // head.
-func (g *Group) streamFrom(ctx context.Context, base, target string, call relay.ProxyCall) (int, io.ReadCloser, error) {
+func (g *Group) streamFrom(ctx context.Context, base, target string, call relay.ProxyCall, hc *http.Client) (int, io.ReadCloser, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	// The head comes as soon as an ordinary answer would; the body takes as
 	// long as it takes.
@@ -138,7 +145,7 @@ func (g *Group) streamFrom(ctx context.Context, base, target string, call relay.
 		cancel()
 		return 0, nil, err
 	}
-	resp, err := g.streamer.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		cancel()
 		return 0, nil, fmt.Errorf("%w directly at %s: %w", ErrUnreachable, base, err)

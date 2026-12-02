@@ -770,6 +770,8 @@ func (g *Group) internal(caller Caller, call relay.ProxyCall) (int, []byte) {
 		return g.offerPhraseKey(caller.ID)
 	case call.Path == newPhrasePath && call.Method == http.MethodPost && g.takesPhrase(caller):
 		return g.takePhrase(caller.ID, call.Body)
+	case call.Path == bridgePath && call.Method == http.MethodPost:
+		return g.serveBridge(call.Body)
 	case strings.HasPrefix(call.Path, streamPrefix):
 		return http.StatusMisdirectedRequest, relay.RefusalBody("streamDirectOnly", "a stream goes only directly on the local network, never through the relay")
 	case strings.HasPrefix(call.Path, uploadPrefix):
