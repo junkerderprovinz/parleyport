@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/junkerderprovinz/parleyport/internal/buildinfo"
+	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
 
 func TestVersionFlagPrintsVersionAndCommit(t *testing.T) {
@@ -152,7 +153,7 @@ func TestTheRelayGoesByItsPublicAddressAndItsDomains(t *testing.T) {
 // Somebody who opens the relay's address in a browser should learn what it is,
 // not meet a bare "404 page not found".
 func TestTheRootSaysWhatTheRelayIs(t *testing.T) {
-	mux := newMux(http.NotFoundHandler())
+	mux := newMux(newRelay(nil, nil))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusOK {
@@ -170,10 +171,38 @@ func TestTheRootSaysWhatTheRelayIs(t *testing.T) {
 }
 
 func TestAnUnknownPathStaysNotFound(t *testing.T) {
-	mux := newMux(http.NotFoundHandler())
+	mux := newMux(newRelay(nil, nil))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/wp-login.php", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("GET /wp-login.php answered %d, want 404", rec.Code)
+	}
+}
+
+func TestTheBridgeIsServedBesideTheSocket(t *testing.T) {
+	mux := newMux(newRelay(nil, nil))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/relay/bridge", nil))
+	if rec.Code == http.StatusNotFound {
+		t.Error("GET /relay/bridge is not served")
+	}
+}
+
+func TestBridgeLimitsTakeSizesWithUnits(t *testing.T) {
+	got, err := bridgeLimits("5MB", "2GB", "15TB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := relay.BridgeLimits{Rate: 5_000_000, Daily: 2_000_000_000, Monthly: 15_000_000_000_000}
+	if got != want {
+		t.Errorf("bridgeLimits = %+v, want %+v", got, want)
+	}
+	if got, err := bridgeLimits("", "", ""); err != nil || got != (relay.BridgeLimits{}) {
+		t.Errorf("unset limits = %+v, %v, want none", got, err)
+	}
+	for _, bad := range []string{"fast", "-1MB", "5XB"} {
+		if _, err := bridgeLimits(bad, "", ""); err == nil {
+			t.Errorf("bridgeLimits took %q", bad)
+		}
 	}
 }

@@ -135,8 +135,13 @@ type Server struct {
 	// the same reason as Admit.
 	TrustedProxies func() []netip.Prefix
 
+	// BridgeLimits caps what the bridges carry. Set it before the server is
+	// mounted.
+	BridgeLimits BridgeLimits
+
 	// limiter backs off addresses that keep failing the handshake.
 	limiter *limiter
+	bridges *bridges
 }
 
 // New returns an empty relay that admits every key. Set Admit to narrow it.
@@ -146,6 +151,7 @@ func New() *Server {
 		keys:    map[string]map[Conn]*client{},
 		pending: map[string]map[string]pending{},
 		limiter: newLimiter(),
+		bridges: newBridges(),
 	}
 }
 

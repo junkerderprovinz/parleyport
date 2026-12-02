@@ -30,6 +30,16 @@
 // PARLEYPORT_DOMAIN count too. With neither set the relay goes by the Host
 // header each connection arrives with, which whoever opens the connection
 // writes, so a relay reachable from outside sets one of the two.
+//
+// # Bridges
+//
+// Members also run their direct protocol through the relay when neither
+// reaches the other, to send a file or a backup. PARLEYPORT_BRIDGE_RATE caps
+// the bytes per second one group's bridges carry, PARLEYPORT_BRIDGE_DAILY what
+// they carry per UTC day and PARLEYPORT_BRIDGE_MONTHLY what all bridges
+// together carry per UTC month, each as a size such as 5MB, 2GB or 15TB.
+// Unset leaves that limit off, which suits a relay that serves only its
+// owner's groups.
 package main
 
 import (
@@ -42,11 +52,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -113,6 +125,10 @@ func main() {
 		log.Printf("neither PARLEYPORT_PUBLIC_URL nor PARLEYPORT_DOMAIN is set, so a hello is checked against the Host header it arrives with")
 	}
 	r := newRelay(names, trusted)
+	r.BridgeLimits, err = bridgeLimits(setting("BRIDGE_RATE", ""), setting("BRIDGE_DAILY", ""), setting("BRIDGE_MONTHLY", ""))
+	if err != nil {
+		log.Fatalf("PARLEYPORT_BRIDGE_*: %v", err)
+	}
 	// The request path sweeps too, but only while traffic arrives. The timer
 	// keeps the 61 minute retention the privacy notes promise on a
 	// quiet relay.
@@ -202,9 +218,9 @@ func newRelay(names []string, trusted []netip.Prefix) *relay.Server {
 	return r
 }
 
-// newMux routes the health check, the relay and the page at the root. Any
-// other path stays a 404.
-func newMux(relay http.Handler) *http.ServeMux {
+// newMux routes the health check, the relay with its bridges and the page at
+// the root. Any other path stays a 404.
+func newMux(relay *relay.Server) *http.ServeMux {
 	mux := http.NewServeMux()
 	// Same shape as the app's GET /api/health, so one health check fits both.
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -212,6 +228,7 @@ func newMux(relay http.Handler) *http.ServeMux {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": buildinfo.Version})
 	})
 	mux.Handle("GET /relay/connect", relay)
+	mux.HandleFunc("GET /relay/bridge", relay.ServeBridge)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(landingPage)
@@ -240,6 +257,42 @@ func parseArgs(args []string, stdout, stderr io.Writer) (versionOnly bool, err e
 		_, _ = fmt.Fprintln(stdout, buildinfo.Describe("parleyport"))
 	}
 	return *version, nil
+}
+
+// bridgeLimits reads the three bridge limits, each a size in bytes with an
+// optional unit of 1000s: KB, MB, GB or TB.
+func bridgeLimits(rate, daily, monthly string) (relay.BridgeLimits, error) {
+	var l relay.BridgeLimits
+	for _, f := range []struct {
+		v   string
+		out *int64
+	}{{rate, &l.Rate}, {daily, &l.Daily}, {monthly, &l.Monthly}} {
+		n, err := size(f.v)
+		if err != nil {
+			return relay.BridgeLimits{}, err
+		}
+		*f.out = n
+	}
+	return l, nil
+}
+
+func size(v string) (int64, error) {
+	v = strings.ToUpper(strings.TrimSpace(v))
+	if v == "" {
+		return 0, nil
+	}
+	unit := int64(1)
+	for i, u := range []string{"KB", "MB", "GB", "TB"} {
+		if strings.HasSuffix(v, u) {
+			v, unit = strings.TrimSpace(strings.TrimSuffix(v, u)), int64(math.Pow10(3*(i+1)))
+			break
+		}
+	}
+	n, err := strconv.ParseInt(strings.TrimSuffix(v, "B"), 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%q is not a size such as 5MB", v)
+	}
+	return n * unit, nil
 }
 
 // splitNames turns the comma-separated PARLEYPORT_DOMAIN into the names the
