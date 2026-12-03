@@ -78,6 +78,10 @@ type Self struct {
 	// DirectURL is where DirectHandler answers, as far as the app can tell. An
 	// address learned by NoteAddress takes its place.
 	DirectURL string
+	// WideURL is where DirectHandler also answers from beyond this network,
+	// such as an address on Yggdrasil. Members learn it over the relay, while
+	// those on the same network keep to DirectURL.
+	WideURL string
 }
 
 // Store keeps a group's state under the app's seal: who is approved, who was
@@ -890,7 +894,7 @@ type hello struct {
 
 func (g *Group) hello() []byte {
 	info := g.selfInfo()
-	b, _ := json.Marshal(hello{ID: g.self, Name: info.Name, Deployment: info.Deployment, URL: g.directURL(), Address: info.Address})
+	b, _ := json.Marshal(hello{ID: g.self, Name: info.Name, Deployment: info.Deployment, URL: cmp.Or(info.WideURL, g.directURL()), Address: info.Address})
 	return b
 }
 

@@ -135,6 +135,26 @@ func TestARenamedInstanceIsSeenUnderItsNewName(t *testing.T) {
 	}
 }
 
+func TestTheHelloNamesTheWideAddressAndTheNetworkTheNearOne(t *testing.T) {
+	url := relayServer(t)
+	la := lan.New(lan.Config{})
+	t.Cleanup(func() { _ = la.Close() })
+	a := open(t, "alpha", setup{relay: url, lan: la})
+	b := open(t, "bravo", setup{relay: url})
+	meet(t, a, b)
+
+	const wide = "http://[200:1234::1]:8423"
+	a.g.SetSelf(Self{Name: "alpha", Deployment: "desktop", DirectURL: a.srv.URL, WideURL: wide})
+	status, body, err := call(t, b, a, http.MethodGet, helloPath, nil)
+	var h hello
+	if err != nil || status != http.StatusOK || json.Unmarshal(body, &h) != nil || h.URL != wide {
+		t.Errorf("alpha's hello = %d %s %v, want the wide address", status, body, err)
+	}
+	if got := a.g.directURL(); got != a.srv.URL {
+		t.Errorf("address on the network = %s, want the near one", got)
+	}
+}
+
 func TestACallFallsBackToTheRelay(t *testing.T) {
 	url := relayServer(t)
 	la := lan.New(lan.Config{})
