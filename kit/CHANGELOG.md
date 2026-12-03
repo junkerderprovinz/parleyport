@@ -6,7 +6,7 @@ The kit's versions from the time it was a Go module of its own, with tags of the
 
 One sign-in for every app of the kit, in the new package `signin`. A password stays optional.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@latest`. An app that does not import `signin` changes nothing.
 - **Taking it on:** open it with `signin.Open` on a store from `sqlstore`, `filestore` or `memstore` and a `Sealer`, put `Guard` in front of the app's routes and mount `Handler` on `api/signin/v1/` and `signin/` below `Config.Base`. `signintest.Run` checks the app against the contract.
@@ -28,7 +28,7 @@ One sign-in for every app of the kit, in the new package `signin`. A password st
 
 The refusal of a member on an older kit asks for an update.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.7`. Nothing else changes.
 - **Plugins:** take `cmd/fortress` from the ParleyPort release that carries kit 1.0.7.
@@ -41,7 +41,7 @@ The refusal of a member on an older kit asks for an update.
 
 An app without a password opens through the fortress like any other.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.6`. `fortress.UI.SignIn` is no longer read, so an app may drop it, and code that sets it builds unchanged.
 - **Plugins:** take `cmd/fortress` from the ParleyPort release that carries kit 1.0.6.
@@ -54,7 +54,7 @@ An app without a password opens through the fortress like any other.
 
 A member that closes while it checks a newcomer no longer shuts that newcomer out.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.5`. Nothing else changes.
 - **Plugins:** take `cmd/fortress` and `cmd/notify` from ParleyPort 1.3.1.
@@ -67,7 +67,7 @@ A member that closes while it checks a newcomer no longer shuts that newcomer ou
 
 Notifications that say a problem is over, and a steadier MQTT bridge.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.4`. `notify.Event` gains the field `Recovery`, and existing code builds unchanged.
 - **Plugins:** take `cmd/fortress` and `cmd/notify` from ParleyPort 1.3.0. A plugin that kept a second channel for the all-clear can drop it.
@@ -85,7 +85,7 @@ Notifications that say a problem is over, and a steadier MQTT bridge.
 
 A phrase change counts every member that took the new phrase.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.3`. Nothing in the API changes.
 - **Plugins:** nothing to do. `cmd/fortress` and `cmd/notify` work as in ParleyPort 1.3.0.
@@ -98,7 +98,7 @@ A phrase change counts every member that took the new phrase.
 
 Local network discovery on hosts with one network interface.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.2`. Nothing in the API changes.
 - **Plugins:** take `cmd/fortress` and `cmd/notify` from ParleyPort 1.3.0.
@@ -115,7 +115,7 @@ Local network discovery on hosts with one network interface.
 
 Security fixes for direct calls and fortress frames.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.1`. Nothing in the API changes.
 - **Plugins:** take `cmd/fortress` and `cmd/notify` from ParleyPort 1.3.0.
@@ -131,7 +131,7 @@ Security fixes for direct calls and fortress frames.
 
 The first version: everything an app needs to pair its instances, join a fortress and talk to the rest of the household.
 
-**Adopting apps:**
+## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.0`. An app on a pseudo-version of the kit moves up the same way.
 - **Uses:** list every action your app calls at other members in `fortress.Config.Uses`. A call to an action that isn't listed is refused with 403 `not_used`, which `Act` returns as `ErrNotUsed` (it also counts as `ErrPermissionOff`).
