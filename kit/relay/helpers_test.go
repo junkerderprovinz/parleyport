@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/coder/websocket"
 
 	"github.com/junkerderprovinz/parleyport/kit/internal/vectors"
@@ -102,7 +103,7 @@ func decoded(t *testing.T, s string) []byte {
 // for the hand-rolled peers.
 func sealFor(t *testing.T, requestID, target string, call ProxyCall) []byte {
 	t.Helper()
-	sealed, err := SealCall(testFrameKey, requestID, target, call)
+	sealed, err := SealCall(testFrameKey, nil, requestID, target, call)
 	if err != nil {
 		t.Fatalf("seal call: %v", err)
 	}
@@ -111,7 +112,7 @@ func sealFor(t *testing.T, requestID, target string, call ProxyCall) []byte {
 
 func sealResultFor(t *testing.T, requestID string, res ProxyResult) []byte {
 	t.Helper()
-	sealed, err := SealResult(testFrameKey, requestID, res)
+	sealed, err := SealResult(testFrameKey, nil, requestID, res)
 	if err != nil {
 		t.Fatalf("seal result: %v", err)
 	}
@@ -120,7 +121,7 @@ func sealResultFor(t *testing.T, requestID string, res ProxyResult) []byte {
 
 func openFrom(t *testing.T, requestID, target string, sealed []byte) ProxyCall {
 	t.Helper()
-	call, err := OpenCall(testFrameKey, testSigning, requestID, target, sealed)
+	call, err := OpenCall(testFrameKey, nil, testSigning, requestID, target, sealed)
 	if err != nil {
 		t.Fatalf("open call: %v", err)
 	}
@@ -129,11 +130,24 @@ func openFrom(t *testing.T, requestID, target string, sealed []byte) ProxyCall {
 
 func openResultFrom(t *testing.T, requestID string, sealed []byte) ProxyResult {
 	t.Helper()
-	res, err := OpenResult(testFrameKey, requestID, sealed)
+	res, err := OpenResult(testFrameKey, anyTestMember{}, requestID, sealed)
 	if err != nil {
 		t.Fatalf("open result: %v", err)
 	}
 	return res
+}
+
+// anyTestMember opens what is sealed to any of the identities in these
+// tests, for the hand-rolled peers that speak for one of them.
+type anyTestMember struct{}
+
+func (anyTestMember) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
+	for _, id := range identities {
+		if key, err := id.Age().Unwrap(stanzas); err == nil {
+			return key, nil
+		}
+	}
+	return nil, age.ErrIncorrectIdentity
 }
 
 // mustSeal seals call as it is, signature and all, the way a member that

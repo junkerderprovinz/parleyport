@@ -167,7 +167,7 @@ func TestACallThatLostItsAnswerAtTheAddressIsNotMadeAgain(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		if call, err := relay.OpenCall(frame, testDomain.Signing(), req.RequestID, req.Target, req.Sealed); err == nil &&
+		if call, err := relay.OpenCall(frame, nil, testDomain.Signing(), req.RequestID, req.Target, req.Sealed); err == nil &&
 			call.Method == http.MethodPost && call.Path == "/api/job" {
 			reached.Add(1)
 		}

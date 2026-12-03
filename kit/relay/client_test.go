@@ -237,7 +237,7 @@ func TestACallSentAgainOrLateIsNotRun(t *testing.T) {
 
 	signer := identityFrom('m')
 	signed := func(id string, call ProxyCall) []byte {
-		sealed, err := SealSignedCall(testFrameKey, testSigning, &signer, id, alphaID, call)
+		sealed, err := SealSignedCall(testFrameKey, nil, testSigning, &signer, id, alphaID, call)
 		if err != nil {
 			t.Fatal(err)
 		}

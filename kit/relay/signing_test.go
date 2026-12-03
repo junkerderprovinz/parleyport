@@ -104,15 +104,15 @@ func TestASignedCallSpeaksForItsIdentity(t *testing.T) {
 
 func TestASignedCallOpensAndAnAlteredOneDoesNot(t *testing.T) {
 	phone := vectorSigner(t, member.KindMobile)
-	sealed, err := SealSignedCall(testFrameKey, testSigning, &phone, "r1", alphaID, ProxyCall{Method: "GET", Path: "/api/tasks"})
+	sealed, err := SealSignedCall(testFrameKey, nil, testSigning, &phone, "r1", alphaID, ProxyCall{Method: "GET", Path: "/api/tasks"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := OpenCall(testFrameKey, testSigning, "r1", alphaID, sealed)
+	opened, err := OpenCall(testFrameKey, nil, testSigning, "r1", alphaID, sealed)
 	if err != nil || !opened.Signed() || !bytes.Equal(opened.Key, phone.Public()) {
 		t.Fatalf("opened %+v, %v; want the call with its key", opened, err)
 	}
-	if _, err := OpenCall(testFrameKey, keys.Domain("other").Signing(), "r1", alphaID, sealed); !errors.Is(err, ErrSignature) {
+	if _, err := OpenCall(testFrameKey, nil, keys.Domain("other").Signing(), "r1", alphaID, sealed); !errors.Is(err, ErrSignature) {
 		t.Errorf("a call signed for another app opened with %v, want ErrSignature", err)
 	}
 
@@ -120,17 +120,17 @@ func TestASignedCallOpensAndAnAlteredOneDoesNot(t *testing.T) {
 	// with the old signature is what a member would try.
 	altered := opened
 	altered.Path = "/api/settings"
-	if _, err := OpenCall(testFrameKey, testSigning, "r1", alphaID, mustSeal(t, "r1", alphaID, altered)); !errors.Is(err, ErrSignature) {
+	if _, err := OpenCall(testFrameKey, nil, testSigning, "r1", alphaID, mustSeal(t, "r1", alphaID, altered)); !errors.Is(err, ErrSignature) {
 		t.Errorf("an altered signed call opened with %v, want ErrSignature", err)
 	}
 	other := opened
 	other.Key = identityFrom(1).Public()
-	if _, err := OpenCall(testFrameKey, testSigning, "r1", alphaID, mustSeal(t, "r1", alphaID, other)); !errors.Is(err, ErrSignature) {
+	if _, err := OpenCall(testFrameKey, nil, testSigning, "r1", alphaID, mustSeal(t, "r1", alphaID, other)); !errors.Is(err, ErrSignature) {
 		t.Errorf("a signature presented with another key opened with %v, want ErrSignature", err)
 	}
 	short := opened
 	short.Key = short.Key[:10]
-	if _, err := OpenCall(testFrameKey, testSigning, "r1", alphaID, mustSeal(t, "r1", alphaID, short)); !errors.Is(err, ErrSignature) {
+	if _, err := OpenCall(testFrameKey, nil, testSigning, "r1", alphaID, mustSeal(t, "r1", alphaID, short)); !errors.Is(err, ErrSignature) {
 		t.Errorf("a key of the wrong length opened with %v, want ErrSignature", err)
 	}
 }
@@ -147,7 +147,7 @@ func TestACallWithoutItsIDAndTimeIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenCall(testFrameKey, testSigning, "r1", alphaID, sealed); err == nil {
+	if _, err := OpenCall(testFrameKey, nil, testSigning, "r1", alphaID, sealed); err == nil {
 		t.Fatal("a call sealed without its request id opened")
 	}
 }
@@ -163,7 +163,7 @@ func TestABrokenSignatureIsAnsweredAndNeverServed(t *testing.T) {
 	bravo := dialInstance(t, "ws://"+addr+connectPath, "shared-relay-test-key-0123456789ab", bravoID)
 	readFrame(t, bravo, TypeAnnounce)
 
-	sealed, err := SealSignedCall(testFrameKey, testSigning, &bravoKey, "r1", alphaID, ProxyCall{Method: http.MethodGet, Path: "/api/tasks"})
+	sealed, err := SealSignedCall(testFrameKey, nil, testSigning, &bravoKey, "r1", alphaID, ProxyCall{Method: http.MethodGet, Path: "/api/tasks"})
 	if err != nil {
 		t.Fatal(err)
 	}

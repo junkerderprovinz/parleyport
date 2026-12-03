@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -16,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"filippo.io/age"
 	"github.com/coder/websocket"
 
 	"github.com/junkerderprovinz/parleyport/kit/keys"
@@ -91,6 +93,9 @@ type ClientOptions struct {
 	// comes up or goes down. It runs on the client's goroutine and must not
 	// block.
 	OnChange func()
+	// Recipients are the age recipients of the siblings the client calls,
+	// shared with whoever keeps them between runs. Nil starts an empty set.
+	Recipients *Recipients
 }
 
 // Client is one instance's connection to a relay: it announces itself, keeps
@@ -100,16 +105,17 @@ type ClientOptions struct {
 // Client lists no siblings and fails calls at once; it never blocks a caller
 // waiting for the relay.
 type Client struct {
-	url       string
-	relayHost string
-	key       string
-	frameKey  []byte
-	signing   keys.Signing
-	id        string
-	identity  *member.Identity
-	trusts    func(target string, key ed25519.PublicKey) bool
-	serve     ProxyHandler
-	onChange  func()
+	url        string
+	relayHost  string
+	key        string
+	frameKey   []byte
+	signing    keys.Signing
+	id         string
+	identity   *member.Identity
+	trusts     func(target string, key ed25519.PublicKey) bool
+	recipients *Recipients
+	serve      ProxyHandler
+	onChange   func()
 
 	minBackoff time.Duration
 	maxBackoff time.Duration
@@ -188,6 +194,7 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		self:        self,
 		identity:    opts.Identity,
 		trusts:      opts.Trusts,
+		recipients:  cmp.Or(opts.Recipients, NewRecipients(nil, nil)),
 		serve:       opts.Serve,
 		onChange:    opts.OnChange,
 		minBackoff:  minBackoff,
@@ -339,7 +346,7 @@ func (c *Client) Proxy(ctx context.Context, target, method, path string, body []
 		c.mu.Unlock()
 	}()
 
-	sealed, err := SealSignedCall(c.frameKey, c.signing, c.identity, id, target, ProxyCall{Method: method, Path: path, Body: body})
+	sealed, err := SealSignedCall(c.frameKey, c.recipients.For(target), c.signing, c.identity, id, target, ProxyCall{Method: method, Path: path, Body: body})
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
@@ -366,7 +373,7 @@ func (c *Client) Proxy(ctx context.Context, target, method, path string, body []
 	default:
 		return nil, http.StatusBadGateway, errors.New("relay: " + resp.Error)
 	}
-	result, err := OpenResult(c.frameKey, id, resp.Sealed)
+	result, err := OpenResult(c.frameKey, c.ownAge(), id, resp.Sealed)
 	if err != nil {
 		return nil, http.StatusBadGateway, fmt.Errorf("relay: %s answered unreadably: %w", target, err)
 	}
@@ -376,6 +383,7 @@ func (c *Client) Proxy(ctx context.Context, target, method, path string, body []
 	if c.trusts != nil && !c.trusts(target, result.Key) {
 		return nil, http.StatusBadGateway, &UntrustedAnswer{Target: target, Status: result.Status, Body: result.Body}
 	}
+	c.recipients.Learn(c.signing, target, result)
 	return result.Body, result.Status, nil
 }
 
@@ -678,7 +686,7 @@ func (c *Client) handle(ctx context.Context, conn *websocket.Conn, frame []byte)
 // call Serve drops. A call that opens with a broken signature is answered with
 // the reason, since only a member can seal one.
 func (c *Client) answer(ctx context.Context, conn *websocket.Conn, req ProxyRequest) {
-	call, err := OpenCall(c.frameKey, c.signing, req.RequestID, c.id, req.Sealed)
+	call, err := OpenCall(c.frameKey, c.ownAge(), c.signing, req.RequestID, c.id, req.Sealed)
 	result := ProxyResult{Status: http.StatusNotImplemented}
 	switch {
 	case errors.Is(err, ErrSignature):
@@ -699,7 +707,7 @@ func (c *Client) answer(ctx context.Context, conn *websocket.Conn, req ProxyRequ
 		}
 	}
 	result = SignResult(c.signing, c.identity, req.RequestID, req.Sealed, result)
-	sealed, err := SealResult(c.frameKey, req.RequestID, result)
+	sealed, err := SealResult(c.frameKey, call.ReplyTo(c.signing), req.RequestID, result)
 	if err != nil {
 		return
 	}
@@ -708,6 +716,14 @@ func (c *Client) answer(ctx context.Context, conn *websocket.Conn, req ProxyRequ
 			return
 		}
 	}
+}
+
+// ownAge is the key calls and answers sealed to this client open with.
+func (c *Client) ownAge() age.Identity {
+	if c.identity == nil {
+		return nil
+	}
+	return c.identity.Age()
 }
 
 // deliver hands a response, or a part of one, to the Proxy call waiting on

@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"filippo.io/age"
 	"github.com/junkerderprovinz/parleyport/kit/keys"
 	"github.com/junkerderprovinz/parleyport/kit/lan"
 	"github.com/junkerderprovinz/parleyport/kit/member"
@@ -571,7 +572,8 @@ func (g *Group) serveDirect(w http.ResponseWriter, r *http.Request) {
 		forbid(w)
 		return
 	}
-	call, err := relay.OpenCall(g.frameKey, g.signing, req.RequestID, target, req.Sealed)
+	call, err := relay.OpenCall(g.frameKey, g.identity.Age(), g.signing, req.RequestID, target, req.Sealed)
+	in := inbound{ProxyRequest: req, replyTo: call.ReplyTo(g.signing)}
 	var status int
 	var out []byte
 	switch {
@@ -594,11 +596,11 @@ func (g *Group) serveDirect(w http.ResponseWriter, r *http.Request) {
 				forbid(w)
 				return
 			}
-			g.serveUpload(ctx, w, r, req, call)
+			g.serveUpload(ctx, w, r, in, call)
 			return
 		}
 		if strings.HasPrefix(call.Path, streamPrefix) {
-			g.serveStream(ctx, w, req, call)
+			g.serveStream(ctx, w, in, call)
 			return
 		}
 		status, out = g.handle(ctx, call)
@@ -607,11 +609,18 @@ func (g *Group) serveDirect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	g.answer(w, req, status, out)
+	g.answer(w, in, status, out)
+}
+
+// inbound is a direct call as it arrived, with the age recipient its caller
+// named, which the answer is sealed to.
+type inbound struct {
+	relay.ProxyRequest
+	replyTo age.Recipient
 }
 
 // answer sends status and body as this instance's signed answer to req.
-func (g *Group) answer(w http.ResponseWriter, req relay.ProxyRequest, status int, body []byte) {
+func (g *Group) answer(w http.ResponseWriter, req inbound, status int, body []byte) {
 	resp, err := g.response(req, status, body)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -622,9 +631,9 @@ func (g *Group) answer(w http.ResponseWriter, req relay.ProxyRequest, status int
 }
 
 // response is status and body sealed and signed as the answer to req.
-func (g *Group) response(req relay.ProxyRequest, status int, body []byte) (relay.ProxyResponse, error) {
+func (g *Group) response(req inbound, status int, body []byte) (relay.ProxyResponse, error) {
 	result := relay.SignResult(g.signing, &g.identity, req.RequestID, req.Sealed, relay.ProxyResult{Status: status, Body: body})
-	sealed, err := relay.SealResult(g.frameKey, req.RequestID, result)
+	sealed, err := relay.SealResult(g.frameKey, req.replyTo, req.RequestID, result)
 	return relay.ProxyResponse{RequestID: req.RequestID, Sealed: sealed}, err
 }
 
@@ -643,7 +652,7 @@ func (g *Group) newDirectRequest(ctx context.Context, base, target string, call 
 	if err != nil {
 		return nil, nil, "", err
 	}
-	sealed, err := relay.SealSignedCall(g.frameKey, g.signing, &g.identity, id, target, call)
+	sealed, err := relay.SealSignedCall(g.frameKey, g.recipients.For(target), g.signing, &g.identity, id, target, call)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -765,7 +774,7 @@ func (g *Group) openResponse(raw []byte, id, base string) (relay.ProxyResult, er
 	if err := json.Unmarshal(raw, &out); err != nil || out.RequestID != id {
 		return relay.ProxyResult{}, fmt.Errorf("%w: %s answered unreadably", ErrStranger, base)
 	}
-	res, err := relay.OpenResult(g.frameKey, id, out.Sealed)
+	res, err := relay.OpenResult(g.frameKey, g.identity.Age(), id, out.Sealed)
 	if err != nil {
 		return relay.ProxyResult{}, fmt.Errorf("%w: %s answered unreadably: %w", ErrStranger, base, err)
 	}
@@ -782,6 +791,7 @@ func (g *Group) callDirect(ctx context.Context, base, target string, call relay.
 	if !relay.VerifyResult(g.signing, id, target, sealed, res) {
 		return relay.ProxyResult{}, fmt.Errorf("group: %s's answer is not signed by its key", target)
 	}
+	g.recipients.Learn(g.signing, target, res)
 	return res, nil
 }
 
@@ -811,6 +821,7 @@ func (g *Group) probe(ctx context.Context, base string) (hello, error) {
 	if h.ID == g.self {
 		return hello{}, fmt.Errorf("group: %s is this instance's own address", base)
 	}
+	g.recipients.Learn(g.signing, h.ID, res)
 	vouched := g.vouched(h.ID, member.KindInstance, res.Key)
 	if g.asks(h.ID, vouched) && !g.mayJoin(ctx, h.ID) {
 		return hello{}, fmt.Errorf("%w: %s is not taken in", ErrStranger, base)

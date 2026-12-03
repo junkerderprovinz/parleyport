@@ -3,9 +3,11 @@
 // Members on one network call each other directly, found by their multicast
 // announce, by a sweep of the network or through the address a browser used.
 // Members elsewhere call each other through a relay. Either way every call and
-// answer is sealed under the frame key and signed with the member's own key,
-// and a direct call is tagged with the peer-auth key on top, so neither a
-// relay nor the network in between can read, forge or replay one.
+// answer is sealed and signed with the member's own key, and a direct call is
+// tagged with the peer-auth key on top, so neither a relay nor the network in
+// between can read, forge or replay one. A call goes as an age file to the
+// member it is for once that member named its age recipient in an answer, and
+// under the frame key before, which every member and the older ones read.
 //
 // The phrase only lets a device in to ask. Its key is pinned on its first
 // signed call and refused until somebody at an instance approves it there.
@@ -280,21 +282,22 @@ type Group struct {
 	maxAnswer   int
 	maxRelay    int
 
-	replay   *relay.ReplayGuard
-	limits   *memberLimits
-	hc       *http.Client
-	streamer *http.Client
-	uploader *http.Client
-	slots    chan struct{}
-	untagged untagged
-	heads    heads
-	streams  chan struct{}
-	uploads  chan struct{}
-	bridging chan struct{}
-	probing  chan struct{}
-	kick     chan struct{}
-	stirred  chan struct{}
-	removed  sync.Once
+	recipients *relay.Recipients
+	replay     *relay.ReplayGuard
+	limits     *memberLimits
+	hc         *http.Client
+	streamer   *http.Client
+	uploader   *http.Client
+	slots      chan struct{}
+	untagged   untagged
+	heads      heads
+	streams    chan struct{}
+	uploads    chan struct{}
+	bridging   chan struct{}
+	probing    chan struct{}
+	kick       chan struct{}
+	stirred    chan struct{}
+	removed    sync.Once
 	// left is set once this instance left the group. The members turn it
 	// away as one taken out from then on, and that refusal is no removal.
 	left atomic.Bool
@@ -425,6 +428,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		ctx:         ctx,
 		cancel:      cancel,
 	}
+	g.recipients = relay.NewRecipients(st.Recipients, g.keepRecipient)
 	// A stream takes as long as it takes; its context bounds it.
 	g.streamer = &http.Client{Transport: g.hc.Transport, CheckRedirect: g.hc.CheckRedirect}
 	// An upload waits for the app to want its body before it sends it.
@@ -477,21 +481,29 @@ func relayURL(cfg Config) (string, error) {
 func (g *Group) dial(cfg Config, url, groupKey string) (*relay.Client, error) {
 	id := cfg.Identity
 	return relay.NewClient(relay.ClientOptions{
-		URL:      url,
-		Key:      groupKey,
-		FrameKey: g.frameKey,
-		Signing:  g.signing,
-		Self:     relay.Announce{Name: cfg.Self.Name, Deployment: cfg.Self.Deployment, Address: cfg.Self.Address},
-		Identity: &id,
-		Trusts:   g.trustsAnswer,
-		Serve:    g.handle,
-		OnChange: g.poke,
+		URL:        url,
+		Key:        groupKey,
+		FrameKey:   g.frameKey,
+		Signing:    g.signing,
+		Self:       relay.Announce{Name: cfg.Self.Name, Deployment: cfg.Self.Deployment, Address: cfg.Self.Address},
+		Identity:   &id,
+		Trusts:     g.trustsAnswer,
+		Serve:      g.handle,
+		OnChange:   g.poke,
+		Recipients: g.recipients,
 	})
+}
+
+// keepRecipient has a recipient just learned written with the next save.
+func (g *Group) keepRecipient(string, string) {
+	g.mu.Lock()
+	g.dirty = true
+	g.mu.Unlock()
 }
 
 // directClient calls members on this network. Instances serve self-signed
 // certificates, so there is nothing to verify against: calls and answers are
-// sealed under the frame key and signed with member keys, and the channel
+// sealed and signed with member keys, and the channel
 // relies on TLS for neither secrecy nor authenticity.
 func directClient() *http.Client {
 	return &http.Client{

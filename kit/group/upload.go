@@ -109,7 +109,7 @@ func (g *Group) uploadTo(ctx context.Context, base, target, path string, body io
 	if err != nil {
 		return 0, nil, err
 	}
-	sealed, err := relay.SealSignedCall(g.frameKey, g.signing, &g.identity, id, target, relay.ProxyCall{Method: http.MethodPost, Path: uploadPrefix + path, Body: head})
+	sealed, err := relay.SealSignedCall(g.frameKey, g.recipients.For(target), g.signing, &g.identity, id, target, relay.ProxyCall{Method: http.MethodPost, Path: uploadPrefix + path, Body: head})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -178,6 +178,7 @@ func (g *Group) uploadTo(ctx context.Context, base, target, path string, body io
 	if !relay.VerifyResult(g.signing, id, target, sealed, res) {
 		return 0, nil, fmt.Errorf("group: %s's answer is not signed by its key", target)
 	}
+	g.recipients.Learn(g.signing, target, res)
 	g.noteAnswer(target, res.Status, res.Body, time.Now())
 	if !g.trustsAnswer(target, res.Key) {
 		return 0, nil, &relay.UntrustedAnswer{Target: target, Status: res.Status, Body: res.Body}
@@ -217,7 +218,7 @@ func (g *Group) sendUpload(w io.Writer, aead cipher.AEAD, body io.Reader, n int6
 }
 
 // serveUpload hands an upload that came directly to the app.
-func (g *Group) serveUpload(ctx context.Context, w http.ResponseWriter, r *http.Request, req relay.ProxyRequest, call relay.ProxyCall) {
+func (g *Group) serveUpload(ctx context.Context, w http.ResponseWriter, r *http.Request, req inbound, call relay.ProxyCall) {
 	caller, refused := g.admitCall(ctx, call)
 	switch {
 	case refused != nil && refused.status == relay.StatusDrop:

@@ -3,10 +3,11 @@
 // connection.
 //
 // The relay groups connections by the key in their hello and never opens a
-// frame: calls, answers and each member's name travel sealed under a frame key
-// the relay does not hold, and every call and answer is signed with the
-// member's own key inside the seal. Client is a member's side of it, Server
-// the relay's.
+// frame: each member's name travels sealed under a frame key the relay does
+// not hold, calls and answers under that key or to the age recipient of the
+// member they are for, and every call and answer is signed with the member's
+// own key inside the seal. Client is a member's side of it, Server the
+// relay's.
 //
 // Every frame is one JSON text message of the shape {type, data}, with bytes
 // as base64, so a client needs nothing but a WebSocket and a JSON parser.
@@ -21,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"filippo.io/age"
 	"github.com/junkerderprovinz/parleyport/kit/keys"
 	"github.com/junkerderprovinz/parleyport/kit/member"
 )
@@ -291,6 +293,10 @@ type ProxyCall struct {
 	// over CallMessage. An unsigned call carries neither.
 	Key []byte `json:"key,omitempty"`
 	Sig []byte `json:"sig,omitempty"`
+	// Age is the caller's age recipient and AgeSig its key's signature on
+	// it, so the answer can be sealed to the caller alone.
+	Age    string `json:"age,omitempty"`
+	AgeSig []byte `json:"ageSig,omitempty"`
 }
 
 // ProxyResponse is the wire form of the answer to one ProxyRequest.
@@ -323,6 +329,9 @@ func (r ProxyResponse) last() bool {
 
 // ProxyResult is what a ProxyResponse answers once opened.
 type ProxyResult struct {
+	// ID is the request id inside an answer sealed with age, which binds
+	// nothing to it the way the frame seal's additional data does.
+	ID     string `json:"id,omitempty"`
 	Status int    `json:"status"`
 	Body   []byte `json:"body,omitempty"`
 	// Key and Sig are the answering member's public key and its signature
@@ -330,6 +339,10 @@ type ProxyResult struct {
 	// answer.
 	Key []byte `json:"key,omitempty"`
 	Sig []byte `json:"sig,omitempty"`
+	// Age and AgeSig name the answering member's age recipient as a call's
+	// do the caller's.
+	Age    string `json:"age,omitempty"`
+	AgeSig []byte `json:"ageSig,omitempty"`
 }
 
 // stamp is call with requestID and, unless Sent is set, the current time.
@@ -342,20 +355,24 @@ func stamp(requestID string, call ProxyCall) ProxyCall {
 }
 
 // SealCall seals one call for target as it is, stamped with requestID and,
-// unless Sent is set, the current time.
-func SealCall(key []byte, requestID, target string, call ProxyCall) ([]byte, error) {
+// unless Sent is set, the current time: to target's age recipient to, or
+// under frameKey when to is nil.
+func SealCall(frameKey []byte, to age.Recipient, requestID, target string, call ProxyCall) ([]byte, error) {
 	plain, err := json.Marshal(stamp(requestID, call))
 	if err != nil {
 		return nil, err
 	}
-	return seal(key, requestAAD(requestID, target), plain)
+	if to != nil {
+		return ageSeal(to, plain)
+	}
+	return seal(frameKey, requestAAD(requestID, target), plain)
 }
 
-// OpenCall reverses SealCall and SealSignedCall. A signed call whose signature
-// does not hold under sg opens to ErrSignature, with the call as it came, so
-// the refusal can be signed for it.
-func OpenCall(key []byte, sg keys.Signing, requestID, target string, sealed []byte) (ProxyCall, error) {
-	plain, err := open(key, requestAAD(requestID, target), sealed)
+// OpenCall reverses SealCall and SealSignedCall for target, whose age key is
+// own. A signed call whose signature does not hold under sg opens to
+// ErrSignature, with the call as it came, so the refusal can be signed for it.
+func OpenCall(frameKey []byte, own age.Identity, sg keys.Signing, requestID, target string, sealed []byte) (ProxyCall, error) {
+	plain, err := openEither(frameKey, own, requestAAD(requestID, target), sealed)
 	if err != nil {
 		return ProxyCall{}, err
 	}
@@ -369,26 +386,43 @@ func OpenCall(key []byte, sg keys.Signing, requestID, target string, sealed []by
 	return call, nil
 }
 
-// SealResult seals one answer for the wire.
-func SealResult(key []byte, requestID string, result ProxyResult) ([]byte, error) {
+// SealResult seals one answer for the wire: to the caller's age recipient
+// to, or under frameKey when to is nil.
+func SealResult(frameKey []byte, to age.Recipient, requestID string, result ProxyResult) ([]byte, error) {
+	result.ID = ""
+	if to != nil {
+		result.ID = requestID
+	}
 	plain, err := json.Marshal(result)
 	if err != nil {
 		return nil, err
 	}
-	return seal(key, responseAAD(requestID), plain)
+	if to != nil {
+		return ageSeal(to, plain)
+	}
+	return seal(frameKey, responseAAD(requestID), plain)
 }
 
-// OpenResult reverses SealResult.
-func OpenResult(key []byte, requestID string, sealed []byte) (ProxyResult, error) {
-	plain, err := open(key, responseAAD(requestID), sealed)
+// OpenResult reverses SealResult for the caller whose age key is own.
+func OpenResult(frameKey []byte, own age.Identity, requestID string, sealed []byte) (ProxyResult, error) {
+	plain, err := openEither(frameKey, own, responseAAD(requestID), sealed)
 	if err != nil {
 		return ProxyResult{}, err
 	}
 	var res ProxyResult
-	if err := json.Unmarshal(plain, &res); err != nil {
+	if err := json.Unmarshal(plain, &res); err != nil || sealedWithAge(sealed) && res.ID != requestID {
 		return ProxyResult{}, ErrSealed
 	}
 	return res, nil
+}
+
+// openEither opens sealed with own when it is an age file, under frameKey
+// and aad otherwise.
+func openEither(frameKey []byte, own age.Identity, aad string, sealed []byte) ([]byte, error) {
+	if sealedWithAge(sealed) {
+		return ageOpen(own, sealed)
+	}
+	return open(frameKey, aad, sealed)
 }
 
 // Encode marshals one frame ready to be written to the socket.

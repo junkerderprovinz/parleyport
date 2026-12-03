@@ -176,6 +176,7 @@ func (g *Group) streamFrom(ctx context.Context, base, target string, call relay.
 	if !relay.VerifyResult(g.signing, id, target, sealed, res) {
 		return fail(fmt.Errorf("group: %s's answer is not signed by its key", target))
 	}
+	g.recipients.Learn(g.signing, target, res)
 	g.noteAnswer(target, res.Status, res.Body, time.Now())
 	if !g.trustsAnswer(target, res.Key) {
 		return fail(&relay.UntrustedAnswer{Target: target, Status: res.Status, Body: res.Body})
@@ -308,7 +309,7 @@ func (r *streamReader) Close() error {
 }
 
 // serveStream answers a stream call that came directly.
-func (g *Group) serveStream(ctx context.Context, w http.ResponseWriter, req relay.ProxyRequest, call relay.ProxyCall) {
+func (g *Group) serveStream(ctx context.Context, w http.ResponseWriter, req inbound, call relay.ProxyCall) {
 	caller, refused := g.admitCall(ctx, call)
 	if refused != nil {
 		if refused.status == relay.StatusDrop {
@@ -361,7 +362,7 @@ type streamWriter struct {
 	ctx     context.Context
 	w       http.ResponseWriter
 	rc      *http.ResponseController
-	req     relay.ProxyRequest
+	req     inbound
 	header  http.Header
 	status  int
 	refusal bytes.Buffer

@@ -5,8 +5,10 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
+	"io"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/junkerderprovinz/parleyport/kit/internal/vectors"
 )
 
@@ -183,5 +185,49 @@ func TestEveryFieldOfAMessageIsBoundToItsPlace(t *testing.T) {
 		if bytes.Equal(base, other) {
 			t.Errorf("%s gives the same message", name)
 		}
+	}
+}
+
+func TestAnIdentityKeepsItsAgeKeyWhenRestored(t *testing.T) {
+	first, err := NewIdentity(KindInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := FromSeed(KindInstance, first.Seed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Recipient() == "" || first.Recipient() != again.Recipient() {
+		t.Fatalf("the age recipient changed from %.40s to %.40s on restore", first.Recipient(), again.Recipient())
+	}
+	other, _ := NewIdentity(KindInstance)
+	if other.Recipient() == first.Recipient() {
+		t.Fatal("two identities share an age recipient")
+	}
+}
+
+func TestWhatIsSealedToTheRecipientOpensWithTheAgeKey(t *testing.T) {
+	id, _ := NewIdentity(KindMobile)
+	to, err := age.ParseHybridRecipient(id.Recipient())
+	if err != nil {
+		t.Fatalf("age does not read the recipient: %v", err)
+	}
+	var sealed bytes.Buffer
+	w, _ := age.Encrypt(&sealed, to)
+	_, _ = io.WriteString(w, "only for this member")
+	_ = w.Close()
+	r, err := age.Decrypt(&sealed, id.Age())
+	if err != nil {
+		t.Fatalf("the age key does not open it: %v", err)
+	}
+	if got, _ := io.ReadAll(r); string(got) != "only for this member" {
+		t.Fatalf("opened %q", got)
+	}
+}
+
+func TestTheZeroIdentityHasNoAgeKey(t *testing.T) {
+	var id Identity
+	if id.Age() != nil || id.Recipient() != "" {
+		t.Fatal("the zero identity has an age key")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"filippo.io/age"
 	"github.com/junkerderprovinz/parleyport/kit/keys"
 	"github.com/junkerderprovinz/parleyport/kit/member"
 )
@@ -45,26 +46,39 @@ func ResultMessage(sg keys.Signing, requestID, from string, sealedCall []byte, r
 func SignCall(sg keys.Signing, id *member.Identity, requestID, target string, call ProxyCall) ProxyCall {
 	call = stamp(requestID, call)
 	call.Key, call.Sig = nil, nil
+	call.Age, call.AgeSig = "", nil
 	if id != nil {
 		call.From, call.Kind = id.ID(), id.Kind()
 		call.Key = id.Public()
 		call.Sig = id.Sign(CallMessage(sg, target, call))
+		call.Age, call.AgeSig = nameRecipient(sg, id)
 	}
 	return call
 }
 
-// SealSignedCall seals the call SignCall makes.
-func SealSignedCall(frameKey []byte, sg keys.Signing, id *member.Identity, requestID, target string, call ProxyCall) ([]byte, error) {
-	return SealCall(frameKey, requestID, target, SignCall(sg, id, requestID, target, call))
+// nameRecipient is id's age recipient and id's signature on it, nothing for
+// an identity without one.
+func nameRecipient(sg keys.Signing, id *member.Identity) (string, []byte) {
+	if id.Recipient() == "" {
+		return "", nil
+	}
+	return id.Recipient(), id.Sign(ageMessage(sg, id.ID(), id.Recipient()))
+}
+
+// SealSignedCall seals the call SignCall makes, to target's age recipient to
+// when there is one.
+func SealSignedCall(frameKey []byte, to age.Recipient, sg keys.Signing, id *member.Identity, requestID, target string, call ProxyCall) ([]byte, error) {
+	return SealCall(frameKey, to, requestID, target, SignCall(sg, id, requestID, target, call))
 }
 
 // SignResult is r signed by id as its answer to the call that arrived sealed as
 // sealedCall under requestID. A nil id leaves it unsigned.
 func SignResult(sg keys.Signing, id *member.Identity, requestID string, sealedCall []byte, r ProxyResult) ProxyResult {
-	r.Key, r.Sig = nil, nil
+	r.Key, r.Sig, r.Age, r.AgeSig = nil, nil, "", nil
 	if id != nil {
 		r.Key = id.Public()
 		r.Sig = id.Sign(ResultMessage(sg, requestID, id.ID(), sealedCall, r))
+		r.Age, r.AgeSig = nameRecipient(sg, id)
 	}
 	return r
 }

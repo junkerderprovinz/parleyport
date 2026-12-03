@@ -5,11 +5,13 @@
 // key and goes by an id made from it, so nobody can speak for that id without
 // the key behind it. The id's shape tells the kinds apart: 40 hex digits for an
 // instance, "phone-" and 64 for a phone, "browser-" and 64 for an extension,
-// "viewer-" and 64 for a viewer.
+// "viewer-" and 64 for a viewer. The same seed gives each member an age key,
+// which messages to it alone are encrypted to.
 package member
 
 import (
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -17,6 +19,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"filippo.io/age"
+	"github.com/junkerderprovinz/parleyport/kit/internal/bech32"
 )
 
 // Kind is the sort of device a member is. It is part of every signature, so
@@ -61,10 +66,15 @@ func Fingerprint(key []byte) string {
 	return strings.Join([]string{h[0:4], h[4:8], h[8:12], h[12:16]}, " ")
 }
 
-// Identity is a member's own key pair and the kind it signs as.
+// Identity is a member's own key pair, the kind it signs as and the age key
+// that messages to the member alone are sealed to.
 type Identity struct {
 	kind Kind
 	key  ed25519.PrivateKey
+	age  *age.HybridIdentity
+	// recipient is the public half of age as age writes it, kept since
+	// writing it out takes a moment and every call carries it.
+	recipient string
 }
 
 // NewIdentity mints a key pair for a new member of kind.
@@ -86,8 +96,36 @@ func FromSeed(kind Kind, seed []byte) (Identity, error) {
 	default:
 		return Identity{}, fmt.Errorf("member: unknown kind %q", kind)
 	}
-	return Identity{kind: kind, key: ed25519.NewKeyFromSeed(seed)}, nil
+	ageKey, err := ageFromSeed(seed)
+	if err != nil {
+		return Identity{}, err
+	}
+	return Identity{kind: kind, key: ed25519.NewKeyFromSeed(seed), age: ageKey, recipient: ageKey.Recipient().String()}, nil
 }
+
+// ageFromSeed is the age key that goes with seed. It is drawn from the seed
+// rather than at random, so every app that keeps a member's seed restores its
+// age key along with it.
+func ageFromSeed(seed []byte) (*age.HybridIdentity, error) {
+	secret, err := hkdf.Key(sha256.New, seed, nil, "parleyport member age key v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	return age.ParseHybridIdentity(bech32.Encode("AGE-SECRET-KEY-PQ-", secret))
+}
+
+// Age is the key that opens what is sealed to Recipient, nil for the zero
+// Identity.
+func (i Identity) Age() age.Identity {
+	if i.age == nil {
+		return nil
+	}
+	return i.age
+}
+
+// Recipient is the age recipient of i, a post-quantum hybrid one, "" for the
+// zero Identity.
+func (i Identity) Recipient() string { return i.recipient }
 
 // Kind is the kind i signs as.
 func (i Identity) Kind() Kind { return i.kind }

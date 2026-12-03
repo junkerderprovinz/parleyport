@@ -76,6 +76,9 @@ type state struct {
 	Address string `json:"address,omitempty"`
 	// Retired is when Retire first ran under this group key.
 	Retired time.Time `json:"retired,omitzero"`
+	// Recipients are the age recipients of the instances this one called,
+	// so calls to them go to them alone from the first after a restart.
+	Recipients map[string]string `json:"recipients,omitempty"`
 }
 
 // record is a member whose key is pinned here.
@@ -162,6 +165,17 @@ func loadState(raw []byte, groupKey, previous string) (state, bool, error) {
 
 func (g *Group) saveLocked() error {
 	g.stir()
+	// A recipient goes to the store with its member alone, so an instance
+	// that turned a stranger away keeps nothing of it.
+	g.st.Recipients = nil
+	for id, text := range g.recipients.Known() {
+		if _, ok := g.st.Members[id]; ok {
+			if g.st.Recipients == nil {
+				g.st.Recipients = map[string]string{}
+			}
+			g.st.Recipients[id] = text
+		}
+	}
 	raw, err := json.Marshal(g.st)
 	if err != nil {
 		return err
