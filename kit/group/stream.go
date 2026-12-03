@@ -25,11 +25,12 @@ import (
 )
 
 // A stream is an answer too large to hold, such as a backup. It goes on the
-// direct route, or over a bridge at the relay when that is the only one. The call is an ordinary sealed and signed one. The answer
-// is a head, sealed and signed like any answer, that gives the length and a
-// fresh key; the body follows in pieces sealed under that key, and an end the
-// member signs over the length and the SHA-256 of the whole. A refusal comes
-// back as an ordinary answer.
+// direct route, or over a bridge at the relay when that is the only one. The
+// call is an ordinary sealed and signed one. The answer is a head, sealed and
+// signed like any answer, that gives the length and a fresh key; the body
+// follows in pieces sealed under that key, and an end the member signs over the
+// length and the SHA-256 of the whole. A refusal comes back as an ordinary
+// answer.
 
 const (
 	streamPrefix = internalPrefix + "stream"
@@ -92,11 +93,12 @@ func streamAEAD(key []byte) (cipher.AEAD, error) {
 }
 
 // Stream asks member id for path as a stream, directly or over a bridge, and
-// returns the status and body the app gave. The body of a 200 is the stream:
-// a read fails with ErrStreamBroken once it breaks off, runs past its length
-// or does not match what the member signed, at the latest where it would end.
-// The body of any other status is the member's refusal. A member reachable
-// through a relay that opens no bridge to it gets ErrNotDirect. The caller closes the body.
+// returns the status and body the app gave. The body of a 200 is the stream: a
+// read fails with ErrStreamBroken once it breaks off, runs past its length or
+// does not match what the member signed, at the latest where it would end. The
+// body of any other status is the member's refusal. A member reachable through
+// a relay that opens no bridge to it gets ErrNotDirect. The caller closes the
+// body.
 func (g *Group) Stream(ctx context.Context, id, path string) (int, io.ReadCloser, error) {
 	urls, relayed := g.routesTo(id)
 	call := relay.ProxyCall{Method: http.MethodGet, Path: streamPrefix + path}

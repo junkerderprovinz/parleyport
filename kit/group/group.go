@@ -152,15 +152,15 @@ type Config struct {
 	// reports it. It runs on a goroutine of its own, never twice at once, a
 	// burst of changes coming as one call, and must not call Close.
 	OnChange func()
-	// Stream answers the members' calls to Stream, which come on the direct
-	// route or over a bridge at the relay, and sees each caller through CallerOf. It answers a 200
-	// with a Content-Length and then the body, of any size; any other status
-	// is a refusal, no larger than 64 KiB. nil sends no streams.
+	// Stream answers the members' calls to Stream, which come on the direct route
+	// or over a bridge at the relay, and sees each caller through CallerOf. It
+	// answers a 200 with a Content-Length and then the body, of any size; any
+	// other status is a refusal, no larger than 64 KiB. nil sends no streams.
 	Stream http.Handler
-	// Upload answers the members' calls to Upload, which come from instances
-	// on the direct route or over a bridge at the relay, and sees each caller through CallerOf. The
-	// request's ContentLength is the announced length, and its body fails
-	// with ErrStreamBroken where it would end if the upload arrived damaged,
+	// Upload answers the members' calls to Upload, which come from instances on
+	// the direct route or over a bridge at the relay, and sees each caller through
+	// CallerOf. The request's ContentLength is the announced length, and its body
+	// fails with ErrStreamBroken where it would end if the upload arrived damaged,
 	// so the app keeps it only after reading to io.EOF. nil takes no uploads.
 	Upload http.Handler
 	// Vouch reports whether an instance this one has not approved is a
