@@ -1,6 +1,6 @@
 # Changelog
 
-The kit's versions from the time it was a Go module of its own, with tags of the form `kit/vX.Y.Z`. Since ParleyPort 1.3.4 the kit is part of the ParleyPort module and shares its version, and what changes for apps is in the [release notes](https://github.com/junkerderprovinz/parleyport/releases). An app moves over by replacing `require github.com/junkerderprovinz/parleyport/kit` with `require github.com/junkerderprovinz/parleyport v1.3.4` or newer. The import paths stay the same.
+The kit's versions from the time it was a Go module of its own, with tags of the form `kit/vX.Y.Z`. Since ParleyPort 1.4.0 the kit is part of the ParleyPort module and shares its version, and what changes for apps is in the [release notes](https://github.com/junkerderprovinz/parleyport/releases). An app moves over by replacing `require github.com/junkerderprovinz/parleyport/kit` with `require github.com/junkerderprovinz/parleyport v1.4.0` or newer. The import paths stay the same.
 
 ## 1.1.0 - 2026-11-23
 
@@ -57,7 +57,7 @@ A member that closes while it checks a newcomer no longer shuts that newcomer ou
 ## 🧩 Adopting apps
 
 - **Moving up:** `go get github.com/junkerderprovinz/parleyport/kit@v1.0.5`. Nothing else changes.
-- **Plugins:** take `cmd/fortress` and `cmd/notify` from ParleyPort 1.3.1.
+- **Plugins:** take `cmd/fortress` and `cmd/notify` from the current ParleyPort release.
 
 ## 🐛 Fixed
 
