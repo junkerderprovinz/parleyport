@@ -545,18 +545,23 @@ func TestAnAnswerNotSignedByTheTargetIsNoAnswer(t *testing.T) {
 		call.Body = []byte(`{"urls":["https://example.com/other"]}`)
 		return mustSeal(t, id, bravoID, call)
 	}
-	for name, answer := range map[string]func(requestID string, sealed []byte) ProxyResult{
-		"unsigned": func(string, []byte) ProxyResult { return removed },
-		"signed by a stranger": func(id string, sealed []byte) ProxyResult {
+	// Bravo's own answer comes last: once alpha takes it, alpha seals its calls
+	// to bravo's age key, and the cases before it open calls under the group key.
+	for _, tc := range []struct {
+		name   string
+		answer func(requestID string, sealed []byte) ProxyResult
+	}{
+		{"unsigned", func(string, []byte) ProxyResult { return removed }},
+		{"signed by a stranger", func(id string, sealed []byte) ProxyResult {
 			return SignResult(testSigning, &charlieKey, id, sealed, removed)
-		},
-		"signed by bravo for another call": func(id string, _ []byte) ProxyResult { return SignResult(testSigning, &bravoKey, id, another, removed) },
-		"signed by bravo for the call altered on the way": func(id string, sealed []byte) ProxyResult {
+		}},
+		{"signed by bravo for another call", func(id string, _ []byte) ProxyResult { return SignResult(testSigning, &bravoKey, id, another, removed) }},
+		{"signed by bravo for the call altered on the way", func(id string, sealed []byte) ProxyResult {
 			return SignResult(testSigning, &bravoKey, id, altered(id, sealed), ProxyResult{Status: http.StatusForbidden, Body: SignatureRefused})
-		},
-		"signed by bravo": func(id string, sealed []byte) ProxyResult {
+		}},
+		{"signed by bravo", func(id string, sealed []byte) ProxyResult {
 			return SignResult(testSigning, &bravoKey, id, sealed, removed)
-		},
+		}},
 	} {
 		done := make(chan error, 1)
 		go func() {
@@ -567,10 +572,10 @@ func TestAnAnswerNotSignedByTheTargetIsNoAnswer(t *testing.T) {
 		if err := readFrame(t, bravo, TypeProxyRequest).Into(&req); err != nil {
 			t.Fatal(err)
 		}
-		writeFrame(t, bravo, TypeProxyResponse, ProxyResponse{RequestID: req.RequestID, Sealed: sealResultFor(t, req.RequestID, answer(req.RequestID, req.Sealed))})
+		writeFrame(t, bravo, TypeProxyResponse, ProxyResponse{RequestID: req.RequestID, Sealed: sealResultFor(t, req.RequestID, tc.answer(req.RequestID, req.Sealed))})
 		err := <-done
-		if want := name == "signed by bravo"; (err == nil) != want {
-			t.Errorf("an answer %s: err %v, want it taken %v", name, err, want)
+		if want := tc.name == "signed by bravo"; (err == nil) != want {
+			t.Errorf("an answer %s: err %v, want it taken %v", tc.name, err, want)
 		}
 	}
 }

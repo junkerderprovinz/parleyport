@@ -30,11 +30,11 @@ import (
 const bridgePath = "/relay/bridge"
 
 // bridgeWait bounds how long one end waits for the other.
-var bridgeWait = 30 * time.Second
+const bridgeWait = 30 * time.Second
 
 // bridgeIdle ends a bridge nothing crossed for that long, so an idle one does
 // not hold a place that the caps count.
-var bridgeIdle = 2 * time.Minute
+const bridgeIdle = 2 * time.Minute
 
 // bridgeMessage is the most one message on a bridge carries. A member splits
 // what it writes to fit, so the relay never holds more than this per message.
@@ -250,7 +250,7 @@ func (s *Server) ServeBridge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		timer := time.NewTimer(bridgeWait)
+		timer := time.NewTimer(s.bridgeWait)
 		defer timer.Stop()
 		select {
 		case other = <-end.other:
@@ -276,7 +276,7 @@ func (s *Server) pump(ctx context.Context, key string, from, to *websocket.Conn)
 		_ = to.CloseNow()
 	}()
 	for {
-		rctx, cancel := context.WithTimeout(ctx, bridgeIdle)
+		rctx, cancel := context.WithTimeout(ctx, s.bridgeIdle)
 		typ, data, err := from.Read(rctx)
 		cancel()
 		if err != nil {
@@ -294,7 +294,7 @@ func (s *Server) pump(ctx context.Context, key string, from, to *websocket.Conn)
 				return
 			}
 		}
-		wctx, cancel := context.WithTimeout(ctx, bridgeWait)
+		wctx, cancel := context.WithTimeout(ctx, s.bridgeWait)
 		err = to.Write(wctx, typ, data)
 		cancel()
 		if err != nil {

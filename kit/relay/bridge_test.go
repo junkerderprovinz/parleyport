@@ -112,8 +112,9 @@ func TestABridgeNeedsAMemberOnItsKey(t *testing.T) {
 }
 
 func TestABridgeMeetsOnlyItsOwnToken(t *testing.T) {
-	defer swapBridgeWait(300 * time.Millisecond)()
-	alpha, bravo := twoMembers(t, bridgeRelayOn(t, New()))
+	s := New()
+	s.bridgeWait = 300 * time.Millisecond
+	alpha, bravo := twoMembers(t, bridgeRelayOn(t, s))
 	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
 	defer cancel()
 	go func() {
@@ -190,17 +191,10 @@ func TestNoLimitsLeaveABridgeUnbounded(t *testing.T) {
 	}
 }
 
-func swapBridgeWait(d time.Duration) func() {
-	old := bridgeWait
-	bridgeWait = d
-	return func() { bridgeWait = old }
-}
-
 func TestAnIdleBridgeEnds(t *testing.T) {
-	old := bridgeIdle
-	bridgeIdle = 200 * time.Millisecond
-	defer func() { bridgeIdle = old }()
-	alpha, bravo := twoMembers(t, bridgeRelayOn(t, New()))
+	s := New()
+	s.bridgeIdle = 200 * time.Millisecond
+	alpha, bravo := twoMembers(t, bridgeRelayOn(t, s))
 	served, _ := bridged(t, alpha, bravo, newToken(t))
 	start := time.Now()
 	_ = served.SetReadDeadline(start.Add(wsTimeout))
