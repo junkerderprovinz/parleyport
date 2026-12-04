@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
 import { type Conflict, SyncEngine } from '../src/sync/engine';
 import { MemoryStore } from '../src/sync/memoryStore';
@@ -287,5 +287,23 @@ describe('three devices', () => {
     await write(c, 'c.md', 'c');
     await a.engine.syncAll();
     expect(a.store.paths()).toEqual(['b.md', 'c.md']);
+  });
+});
+
+describe('older Android WebViews', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('still serves changes and files', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'vom Handy');
+    const Real = URL;
+    vi.stubGlobal('URL', class extends Real {
+      constructor(url: string | URL, base?: string | URL) {
+        if (base !== undefined && !/^(https?|wss?|file|ftp):/.test(String(base))) throw new TypeError('Invalid URL');
+        super(url, base);
+      }
+    });
+    await b.engine.pullFrom('a');
+    expect(await text(b, 'n.md')).toBe('vom Handy');
   });
 });

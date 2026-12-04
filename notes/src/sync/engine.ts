@@ -225,7 +225,8 @@ export class SyncEngine {
 
   /** Answers a peer's call. Every call only reads; nothing a peer sends changes this device. */
   async serve(call: IncomingCall): Promise<Answer> {
-    const url = new URL(call.path, 'sync://peer');
+    // An http base, because WebViews before Chromium 130 refuse to resolve against an unknown scheme.
+    const url = new URL(call.path, 'http://peer');
     const q = url.searchParams;
     if (call.method === 'GET' && url.pathname === '/sync/changes') {
       const since = q.get('replica') === this.state.replica ? Number(q.get('since') ?? 0) : 0;
