@@ -64,6 +64,12 @@ async function main(): Promise<void> {
       conflicts.push(c);
       void saveConflicts();
     },
+    onResolved: (copy) => {
+      const i = conflicts.findIndex((c) => c.copy === copy);
+      if (i < 0) return;
+      conflicts.splice(i, 1);
+      void saveConflicts();
+    },
     log: note,
   });
   await peer.start();
@@ -100,11 +106,6 @@ async function main(): Promise<void> {
       if (form.get('delete')) {
         await store.remove(path);
         await peer.deleted(path);
-        const i = conflicts.findIndex((c) => c.copy === path);
-        if (i >= 0) {
-          conflicts.splice(i, 1);
-          await saveConflicts();
-        }
       } else {
         await store.write(path, utf8((form.get('text') ?? '').replace(/\r\n/g, '\n')));
         await peer.changed(path);

@@ -69,6 +69,8 @@ export interface EngineOptions {
   chunkBytes?: number;
   maxFileBytes?: number;
   onConflict?: (c: Conflict) => void;
+  /** A conflict copy is gone, here or on a peer, so the conflict is settled. */
+  onResolved?: (copy: string) => void;
   onPoke?: (from: string) => void;
   /** Fires after every change to the state, for the host to save it. */
   onState?: (state: SyncState) => void;
@@ -204,6 +206,7 @@ export class SyncEngine {
     const old = this.state.entries[path];
     delete this.state.seen[path];
     if (!old || old.hash === null) return;
+    this.settled(path, old.hash);
     this.state.entries[path] = {
       hash: null,
       size: 0,
@@ -217,10 +220,16 @@ export class SyncEngine {
   }
 
   private adopt(path: string, e: Entry, versions = e.versions): void {
+    const old = this.state.entries[path];
+    if (old?.hash && e.hash === null) this.settled(path, old.hash);
     const { renamedTo, ...rest } = e;
     this.state.entries[path] = { ...rest, versions, seq: ++this.state.seq, ...(renamedTo && e.hash === null ? { renamedTo } : {}) };
     delete this.state.seen[path];
     this.changed();
+  }
+
+  private settled(path: string, hash: string): void {
+    if (conflictOf(path, hash)) this.opts.onResolved?.(path);
   }
 
   /** Answers a peer's call. Every call only reads; nothing a peer sends changes this device. */

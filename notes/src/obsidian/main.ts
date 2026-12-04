@@ -86,6 +86,7 @@ export default class ParleyPortSync extends Plugin {
         maxFileBytes: this.data.settings.maxMB * (1 << 20),
         onState: (s) => this.saveState(s),
         onConflict: (c) => void this.conflict(c),
+        onResolved: (copy) => void this.resolved(copy),
         onStatus: () => this.renderStatus(),
         log: (line) => console.debug(`ParleyPort: ${line}`),
       });

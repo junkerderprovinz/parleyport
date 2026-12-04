@@ -12,6 +12,7 @@ interface Device {
   store: MemoryStore;
   calls: string[];
   conflicts: Conflict[];
+  resolved: string[];
 }
 
 function network() {
@@ -21,6 +22,7 @@ function network() {
     const store = new MemoryStore();
     const calls: string[] = [];
     const conflicts: Conflict[] = [];
+    const resolved: string[] = [];
     const engine = new SyncEngine({
       id,
       name: id.toUpperCase(),
@@ -35,8 +37,9 @@ function network() {
         },
       },
       onConflict: (c) => conflicts.push(c),
+      onResolved: (copy) => resolved.push(copy),
     });
-    const d = { engine, store, calls, conflicts };
+    const d = { engine, store, calls, conflicts, resolved };
     devices.set(id, d);
     return d;
   }
@@ -191,6 +194,23 @@ describe('concurrent edits', () => {
     await b.engine.pullFrom('a');
     expect(a.conflicts).toHaveLength(1);
     expect(b.conflicts).toEqual(a.conflicts);
+  });
+
+  it('clears the conflict everywhere once one device lets the copy go', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await write(a, 'n.md', 'Fassung von A');
+    await write(b, 'n.md', 'Fassung von B');
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    const copy = a.conflicts[0]!.copy;
+    await a.store.remove(copy);
+    await a.engine.localDeleted(copy);
+    await b.engine.pullFrom('a');
+    expect(b.store.paths()).not.toContain(copy);
+    expect(a.resolved).toEqual([copy]);
+    expect(b.resolved).toEqual([copy]);
   });
 
   it('lists a conflict that happened before the device joined', async () => {

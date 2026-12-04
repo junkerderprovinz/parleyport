@@ -19,6 +19,7 @@ export interface PeerOptions {
   maxFileBytes?: number;
   onState?: (state: SyncState) => void;
   onConflict?: (c: Conflict) => void;
+  onResolved?: (copy: string) => void;
   onStatus?: () => void;
   log?: (line: string) => void;
   /** How long local changes gather before the others hear of them. */
@@ -78,6 +79,7 @@ export class SyncPeer {
       },
       onState: opts.onState,
       onConflict: opts.onConflict,
+      onResolved: opts.onResolved,
       onPoke: (from) => peer?.pull(from),
       log: opts.log,
     });
