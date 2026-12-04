@@ -48,6 +48,7 @@ func (g *Group) startYggdrasil(key ed25519.PrivateKey) error {
 	mux := http.NewServeMux()
 	mux.Handle(DirectPath, g.DirectHandler())
 	g.ygg = node
+	g.openPort(key)
 	g.wideSrv = &http.Server{Handler: mux, ReadHeaderTimeout: callTimeout}
 	g.wg.Go(func() { _ = g.wideSrv.Serve(l) })
 	g.wg.Go(func() { g.keepLinked(key) })
@@ -60,6 +61,9 @@ func (g *Group) stopYggdrasil() {
 		return
 	}
 	_ = g.wideSrv.Close()
+	if g.port != nil {
+		_ = g.port.Close()
+	}
 	_ = g.ygg.Close()
 }
 

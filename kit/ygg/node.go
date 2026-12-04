@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/junkerderprovinz/yggdrasil-go/src/address"
 	"github.com/junkerderprovinz/yggdrasil-go/src/config"
 	"github.com/junkerderprovinz/yggdrasil-go/src/core"
 	"github.com/junkerderprovinz/yggstack/src/netstack"
@@ -68,6 +69,15 @@ func New(key ed25519.PrivateKey) (*Node, error) {
 // Owns reports whether addr lies in Yggdrasil's address range, 200::/7.
 func Owns(addr netip.Addr) bool {
 	return addr.Is6() && addr.As16()[0]&0xfe == 0x02
+}
+
+// AddressFor is the address of the node holding key.
+func AddressFor(key ed25519.PublicKey) netip.Addr {
+	a := address.AddrForKey(key)
+	if a == nil {
+		return netip.Addr{}
+	}
+	return netip.AddrFrom16(*a)
 }
 
 // Address is the node's own address, made from its key.

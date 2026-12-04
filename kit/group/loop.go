@@ -50,6 +50,7 @@ func (g *Group) run() {
 
 func (g *Group) tick(now time.Time) {
 	g.greet(g.ctx, now)
+	g.punchAll(now)
 	g.refresh(g.ctx, now)
 	g.syncRosters(g.ctx, now)
 	g.maybeSweep(now)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -142,5 +143,64 @@ func TestCloseEndsTheLinks(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("HandleConn still runs after Close")
+	}
+}
+
+func TestAddressForGivesTheAddressANodeGoesBy(t *testing.T) {
+	n := newNode(t)
+	if got := AddressFor(n.PublicKey()); got != n.Address() {
+		t.Errorf("AddressFor = %s, the node goes by %s", got, n.Address())
+	}
+}
+
+// counted counts the bytes written to a connection.
+type counted struct {
+	net.Conn
+	n *atomic.Int64
+}
+
+func (c counted) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// linkCounted joins a and b like link, counting what a writes to b.
+func linkCounted(t *testing.T, a, b *Node) *atomic.Int64 {
+	t.Helper()
+	ca, cb := net.Pipe()
+	n := &atomic.Int64{}
+	go func() { _ = a.HandleConn(counted{ca, n}, b.PublicKey()) }()
+	go func() { _ = b.HandleConn(cb, a.PublicKey()) }()
+	return n
+}
+
+func TestTrafficTakesADirectLinkPastAHub(t *testing.T) {
+	a, b, hub := newNode(t), newNode(t), newNode(t)
+	viaHub := linkCounted(t, a, hub)
+	link(t, b, hub)
+	direct := linkCounted(t, a, b)
+	l, err := b.Listen(80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = io.Copy(io.Discard, c)
+	}()
+	c := dialRetrying(t, a, net.JoinHostPort(b.Address().String(), "80"))
+	defer c.Close()
+	beforeHub, beforeDirect := viaHub.Load(), direct.Load()
+	if _, err := c.Write(make([]byte, 8<<20)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	hubBytes, directBytes := viaHub.Load()-beforeHub, direct.Load()-beforeDirect
+	if directBytes < 8<<20 || hubBytes > 1<<20 {
+		t.Errorf("8 MiB went %d bytes over the direct link and %d over the hub", directBytes, hubBytes)
 	}
 }

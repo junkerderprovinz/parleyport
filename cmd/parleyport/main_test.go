@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/junkerderprovinz/parleyport/internal/buildinfo"
+	"github.com/junkerderprovinz/parleyport/kit/punch"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
 
@@ -195,6 +198,23 @@ func TestTheYggdrasilNodesAreServedOnlyWhenSwitchedOn(t *testing.T) {
 		if served := rec.Code != http.StatusNotFound; served != on {
 			t.Errorf("switched on = %v, GET /relay/ygg answered %d", on, rec.Code)
 		}
+	}
+}
+
+func TestTheRelayAnswersSTUNOnTheUDPPortOfItsAddress(t *testing.T) {
+	stop, err := listenSTUN("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop.Close()
+	client, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	got, err := punch.Reflect(client, netip.MustParseAddrPort(stop.LocalAddr().String()), time.Second)
+	if err != nil || got.String() != client.LocalAddr().String() {
+		t.Fatalf("reflected %s, %v; want %s", got, err, client.LocalAddr())
 	}
 }
 

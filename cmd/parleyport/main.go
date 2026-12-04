@@ -67,6 +67,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/junkerderprovinz/parleyport/internal/buildinfo"
+	"github.com/junkerderprovinz/parleyport/kit/punch"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
 
@@ -153,6 +154,16 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
+	if ygg {
+		// Members behind NAT learn their public address here before they
+		// punch a path to each other. A relay whose UDP port is closed only
+		// leaves them on the relay's Yggdrasil node.
+		if stun, err := listenSTUN(addr); err != nil {
+			log.Printf("no STUN on UDP %s, members link through the relay alone: %v", addr, err)
+		} else {
+			defer stun.Close()
+		}
+	}
 	srv := &http.Server{Handler: mux, ErrorLog: log.New(logOut, "", log.LstdFlags)}
 
 	if domain != "" {
@@ -208,6 +219,7 @@ func main() {
 		log.Printf("shutdown: not every connection closed within %s: %v", shutdownGrace, err)
 	}
 	cancel()
+	r.Close()
 }
 
 // newRelay is the relay server for a relay that goes by names, or by the Host
@@ -389,6 +401,16 @@ func trustedProxy(entry string) (netip.Prefix, error) {
 		return netip.Prefix{}, fmt.Errorf("%q is wider than a /%d; name the proxies themselves, or a range that holds nothing else", entry, widest)
 	}
 	return p.Masked(), nil
+}
+
+// listenSTUN answers STUN binding requests on UDP addr.
+func listenSTUN(addr string) (net.PacketConn, error) {
+	c, err := net.ListenPacket("udp", addr)
+	if err != nil {
+		return nil, err
+	}
+	go func() { _ = punch.ServeSTUN(c) }()
+	return c, nil
 }
 
 // onOff reads a switch.

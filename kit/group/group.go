@@ -49,6 +49,7 @@ import (
 	"github.com/junkerderprovinz/parleyport/kit/keys"
 	"github.com/junkerderprovinz/parleyport/kit/lan"
 	"github.com/junkerderprovinz/parleyport/kit/member"
+	"github.com/junkerderprovinz/parleyport/kit/punch"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
 	"github.com/junkerderprovinz/parleyport/kit/ygg"
 )
@@ -274,6 +275,9 @@ type Group struct {
 	client      *relay.Client
 	ygg         *ygg.Node
 	wideSrv     *http.Server
+	port        *punch.Port
+	relayURL    string
+	punches     chan struct{}
 	onRemoved   func()
 	onRemove    func(id string)
 	onLeave     func(id string)
@@ -319,9 +323,13 @@ type Group struct {
 	wide map[string]string
 	// wideAsked is when each member was last asked for its Yggdrasil address.
 	wideAsked map[string]time.Time
-	failed    map[string]time.Time
-	awaiting  map[string]time.Time
-	offered   map[string]offer
+	// direct are the members linked to this instance's node over a punched
+	// path, punched when this instance last tried.
+	direct   map[string]bool
+	punched  map[string]time.Time
+	failed   map[string]time.Time
+	awaiting map[string]time.Time
+	offered  map[string]offer
 	// closedSince is when the group stopped taking newcomers, zero while it
 	// takes them.
 	closedSince time.Time
@@ -430,6 +438,10 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		addrs:       map[string]*remoteAddr{},
 		wide:        map[string]string{},
 		wideAsked:   map[string]time.Time{},
+		direct:      map[string]bool{},
+		punched:     map[string]time.Time{},
+		punches:     make(chan struct{}, maxPunches),
+		relayURL:    cfg.RelayURL,
 		failed:      map[string]time.Time{},
 		awaiting:    map[string]time.Time{},
 		offered:     map[string]offer{},
