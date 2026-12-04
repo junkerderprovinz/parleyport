@@ -346,6 +346,19 @@ func meet(t *testing.T, a, b *node) {
 	}
 }
 
+// haveMet waits until a and b have each had a signed call or answer from the
+// other, so neither takes the other for a newcomer once the phrase changes.
+func haveMet(t *testing.T, a, b *node) {
+	t.Helper()
+	for _, pair := range [][2]*node{{a, b}, {b, a}} {
+		from, to := pair[0], pair[1]
+		waitFor(t, from.name+" to have met "+to.name, func() bool {
+			m, ok := pairedWith(from.f.group, to.id)
+			return ok && !m.Met.IsZero()
+		})
+	}
+}
+
 func refusalCode(err error) string {
 	var r *Refusal
 	if errors.As(err, &r) {

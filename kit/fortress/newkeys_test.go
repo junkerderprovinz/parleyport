@@ -41,6 +41,7 @@ func changePhrase(t *testing.T, url string, a, b *node) []byte {
 	t.Helper()
 	// ChangePhrase hands the phrase only to the members it sees online.
 	waitFor(t, a.name+" to see "+b.name+" online", func() bool { m, ok := memberOf(a.f, b.id); return ok && m.Online() })
+	haveMet(t, a, b)
 	if _, err := a.f.ChangePhrase(ctx(t)); err != nil {
 		t.Fatal(err)
 	}

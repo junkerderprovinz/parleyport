@@ -119,6 +119,7 @@ func TestAMemberWhoseAnswerGetsLostStillCountsAsHavingTakenThePhrase(t *testing.
 	a := open(t, "alpha", "alpha-1", setup{relay: url})
 	b := open(t, "bravo", "bravo-1", setup{relay: url})
 	waitFor(t, "alpha to see bravo online", func() bool { m, ok := memberOf(a.f, b.id); return ok && m.Online() })
+	haveMet(t, a, b)
 	b.loseKeptAnswer.Store(true)
 
 	moved, err := a.f.ChangePhrase(ctx(t))
