@@ -213,7 +213,7 @@ func (g *Group) noteAnswer(id string, status int, body []byte, now time.Time) {
 	}
 	if status >= 200 && status < 300 {
 		if !g.heard[id] && g.wide[id] == "" && g.linked() {
-			// A member that serves this one now tells its Yggdrasil address.
+			// Once a member serves this one, it tells its Yggdrasil address.
 			delete(g.wideAsked, id)
 			select {
 			case g.kick <- struct{}{}:
