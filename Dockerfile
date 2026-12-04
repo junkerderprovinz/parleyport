@@ -28,6 +28,14 @@ RUN apk add --no-cache ca-certificates \
  && chown -R 99:100 /var/lib/parleyport
 COPY --from=build /out/parleyport /usr/local/bin/parleyport
 
+LABEL homepage.group="Network" \
+      homepage.name="ParleyPort" \
+      homepage.icon="https://raw.githubusercontent.com/junkerderprovinz/unraid-apps/main/parleyport/icon.png?v=3" \
+      homepage.description="Relay for apps that pair their instances" \
+      glance.name="ParleyPort" \
+      glance.icon="https://raw.githubusercontent.com/junkerderprovinz/unraid-apps/main/parleyport/icon.png?v=3" \
+      glance.description="Relay for apps that pair their instances"
+
 # Plain HTTP on 8760, or TLS on 443 once PARLEYPORT_DOMAIN is set. The TLS
 # listener only answers its own domain, so there the health check settles for
 # the port being open. The same port on UDP answers STUN, which members ask
