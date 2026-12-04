@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -212,6 +213,52 @@ func TestAHandlerThatClosesItsClientStillAnswers(t *testing.T) {
 	}
 	if res := openResultFrom(t, "r1", resp.Sealed); res.Status != http.StatusNoContent {
 		t.Errorf("got %+v, want the handler's 204", res)
+	}
+}
+
+// Frames still arriving while the client closes must not cost the answer it
+// has just sent.
+func TestAHandlerThatClosesItsClientAnswersWhileFramesKeepArriving(t *testing.T) {
+	for i := range 20 {
+		addr, _ := relayOn(t, "127.0.0.1:0")
+		self := make(chan *Client, 1)
+		alpha := startClient(t, addr, "shared-relay-test-key-0123456789ab", alphaID, func(context.Context, ProxyCall) (int, []byte) {
+			go func() { _ = (<-self).Close() }()
+			return http.StatusNoContent, nil
+		})
+		self <- alpha
+		waitFor(t, "alpha to connect", alpha.Connected)
+		bravo := dialInstance(t, "ws://"+addr+connectPath, "shared-relay-test-key-0123456789ab", bravoID)
+		readFrame(t, bravo, TypeAnnounce)
+
+		sealed := sealFor(t, "r1", alphaID, ProxyCall{Method: http.MethodPost, Path: "/api/move"})
+		writeFrame(t, bravo, TypeProxyRequest, ProxyRequest{RequestID: "r1", Target: alphaID, Sealed: sealed})
+		for j := range 200 {
+			writeFrame(t, bravo, TypeProxyRequest, ProxyRequest{RequestID: "x" + strconv.Itoa(j), Target: alphaID, Sealed: []byte("not sealed")})
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+		for {
+			_, frame, err := bravo.Read(ctx)
+			if err != nil {
+				t.Fatalf("round %d: no answer to r1: %v", i, err)
+			}
+			env, err := Decode(frame)
+			if err != nil || env.Type == TypeAnnounce || env.Type == TypePresence {
+				continue
+			}
+			var resp ProxyResponse
+			if env.Type != TypeProxyResponse || env.Into(&resp) != nil {
+				t.Fatalf("round %d: got %s, want the answer to r1", i, frame)
+			}
+			if resp.RequestID != "r1" {
+				continue
+			}
+			if res := openResultFrom(t, "r1", resp.Sealed); res.Status != http.StatusNoContent {
+				t.Fatalf("round %d: got %+v, want the handler's 204", i, res)
+			}
+			break
+		}
+		cancel()
 	}
 }
 

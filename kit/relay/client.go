@@ -240,6 +240,14 @@ func (c *Client) Close() error {
 		c.mu.Unlock()
 		c.stopServing()
 		c.answering.Wait()
+		// Dropped with frames still unread, the connection resets, and the
+		// relay loses the answers it had not read yet.
+		c.mu.Lock()
+		conn := c.conn
+		c.mu.Unlock()
+		if conn != nil {
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+		}
 		close(c.stop)
 	})
 	c.mu.Lock()
