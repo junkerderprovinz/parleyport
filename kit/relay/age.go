@@ -3,6 +3,8 @@ package relay
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"io"
 	"sync"
 
@@ -25,6 +27,35 @@ func sealedWithAge(sealed []byte) bool {
 	return bytes.HasPrefix(sealed, []byte(ageHeader))
 }
 
+// The group's own age key is drawn from the frame key, so every member holds
+// it without pairing again. A first call goes to it instead of under the frame
+// key when the target announced that it reads age but its own recipient is not
+// known yet.
+
+var groupAges sync.Map
+
+func groupAge(frameKey []byte) *age.HybridIdentity {
+	if id, ok := groupAges.Load(string(frameKey)); ok {
+		return id.(*age.HybridIdentity)
+	}
+	seed, err := hkdf.Key(sha256.New, frameKey, nil, "parleyport group age key v1", 32)
+	if err != nil {
+		panic(err) // hkdf fails only for a length SHA-256 cannot give
+	}
+	id, err := member.AgeFromSeed(seed)
+	if err != nil {
+		panic(err) // any 32 bytes make an age key
+	}
+	groupAges.Store(string(frameKey), id)
+	return id
+}
+
+// GroupRecipient is the age recipient of the group whose frame key is
+// frameKey.
+func GroupRecipient(frameKey []byte) age.Recipient {
+	return groupAge(frameKey).Recipient()
+}
+
 func ageSeal(to age.Recipient, plain []byte) ([]byte, error) {
 	var out bytes.Buffer
 	w, err := age.Encrypt(&out, to)
@@ -40,21 +71,25 @@ func ageSeal(to age.Recipient, plain []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// ageOpen reverses ageSeal and returns ErrSealed for every failure, as open
-// does. What it opens is never longer than sealed.
-func ageOpen(own age.Identity, sealed []byte) ([]byte, error) {
-	if own == nil {
-		return nil, ErrSealed
+// ageOpen reverses ageSeal with own, or else with the group's key, and
+// reports whether it took the group's. It returns ErrSealed for every
+// failure, as open does. What it opens is never longer than sealed.
+func ageOpen(own, group age.Identity, sealed []byte) (plain []byte, toGroup bool, err error) {
+	for _, id := range []age.Identity{own, group} {
+		if id == nil {
+			continue
+		}
+		r, err := age.Decrypt(bytes.NewReader(sealed), id)
+		if err != nil {
+			continue
+		}
+		plain, err := io.ReadAll(io.LimitReader(r, int64(len(sealed))))
+		if err != nil {
+			return nil, false, ErrSealed
+		}
+		return plain, id == group, nil
 	}
-	r, err := age.Decrypt(bytes.NewReader(sealed), own)
-	if err != nil {
-		return nil, ErrSealed
-	}
-	plain, err := io.ReadAll(io.LimitReader(r, int64(len(sealed))))
-	if err != nil {
-		return nil, ErrSealed
-	}
-	return plain, nil
+	return nil, false, ErrSealed
 }
 
 // ageMessage is what member id signs to name recipient as its own. The label

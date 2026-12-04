@@ -100,6 +100,8 @@ type Announce struct {
 	// Member is the lasting id of a client that joins under a fresh
 	// InstanceID for every session, so the group still knows it.
 	Member string `json:"member,omitempty"`
+	// Age marks a member that reads calls sealed to the group's age key.
+	Age bool `json:"age,omitempty"`
 }
 
 // Identity is the sealed half of an announce. The relay routes on InstanceID
@@ -111,6 +113,9 @@ type Identity struct {
 	Client     bool   `json:"client,omitempty"`
 	Address    string `json:"address,omitempty"`
 	Member     string `json:"member,omitempty"`
+	// Age marks a member that reads calls sealed to the group's age key and
+	// takes streams as age files.
+	Age bool `json:"age,omitempty"`
 }
 
 // The additional data of each sealed blob starts with its own label, so a blob
@@ -158,6 +163,7 @@ func sealAnnounce(frameKey []byte, a Announce) (Announce, error) {
 		Client:     a.Client,
 		Address:    FitAddress(a.Address),
 		Member:     a.Member,
+		Age:        true,
 	})
 	if err != nil {
 		return Announce{}, err
@@ -184,6 +190,7 @@ func openAnnounce(frameKey []byte, a Announce) Announce {
 		Deployment: ClipName(id.Deployment),
 		Client:     id.Client,
 		Address:    FitAddress(id.Address),
+		Age:        id.Age,
 	}
 	if id.Client && len(id.Member) <= maxClientIDBytes {
 		out.Member = id.Member
@@ -378,12 +385,13 @@ func SealCall(frameKey []byte, to age.Recipient, requestID, target string, call 
 // own. A signed call whose signature does not hold under sg opens to
 // ErrSignature, with the call as it came, so the refusal can be signed for it.
 func OpenCall(frameKey []byte, own age.Identity, sg keys.Signing, requestID, target string, sealed []byte) (ProxyCall, error) {
-	plain, err := openEither(frameKey, own, requestAAD(requestID, target), sealed)
+	plain, toGroup, err := openEither(frameKey, own, requestAAD(requestID, target), sealed)
 	if err != nil {
 		return ProxyCall{}, err
 	}
 	var call ProxyCall
-	if err := json.Unmarshal(plain, &call); err != nil || call.ID != requestID {
+	// Only its signature ties a call sealed to the group to its target.
+	if err := json.Unmarshal(plain, &call); err != nil || call.ID != requestID || toGroup && !call.Signed() {
 		return ProxyCall{}, ErrSealed
 	}
 	if !verifyCall(sg, target, call) {
@@ -411,7 +419,7 @@ func SealResult(frameKey []byte, to age.Recipient, requestID string, result Prox
 
 // OpenResult reverses SealResult for the caller whose age key is own.
 func OpenResult(frameKey []byte, own age.Identity, requestID string, sealed []byte) (ProxyResult, error) {
-	plain, err := openEither(frameKey, own, responseAAD(requestID), sealed)
+	plain, _, err := openEither(frameKey, own, responseAAD(requestID), sealed)
 	if err != nil {
 		return ProxyResult{}, err
 	}
@@ -422,13 +430,15 @@ func OpenResult(frameKey []byte, own age.Identity, requestID string, sealed []by
 	return res, nil
 }
 
-// openEither opens sealed with own when it is an age file, under frameKey
-// and aad otherwise.
-func openEither(frameKey []byte, own age.Identity, aad string, sealed []byte) ([]byte, error) {
+// openEither opens sealed with own or the group's age key when it is an age
+// file, under frameKey and aad otherwise, and reports whether it was sealed to
+// the group.
+func openEither(frameKey []byte, own age.Identity, aad string, sealed []byte) ([]byte, bool, error) {
 	if sealedWithAge(sealed) {
-		return ageOpen(own, sealed)
+		return ageOpen(own, groupAge(frameKey), sealed)
 	}
-	return open(frameKey, aad, sealed)
+	plain, err := open(frameKey, aad, sealed)
+	return plain, false, err
 }
 
 // Encode marshals one frame ready to be written to the socket.

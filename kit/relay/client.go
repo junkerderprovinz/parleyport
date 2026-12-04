@@ -346,7 +346,7 @@ func (c *Client) Proxy(ctx context.Context, target, method, path string, body []
 		c.mu.Unlock()
 	}()
 
-	sealed, err := SealSignedCall(c.frameKey, c.recipients.For(target), c.signing, c.identity, id, target, ProxyCall{Method: method, Path: path, Body: body})
+	sealed, err := SealSignedCall(c.frameKey, c.SealTo(target), c.signing, c.identity, id, target, ProxyCall{Method: method, Path: path, Body: body})
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
@@ -716,6 +716,22 @@ func (c *Client) answer(ctx context.Context, conn *websocket.Conn, req ProxyRequ
 			return
 		}
 	}
+}
+
+// SealTo is the age recipient a call to target is sealed to: target's own,
+// or the group's while target's is not known but target announced that it
+// reads age. nil seals the call under the frame key.
+func (c *Client) SealTo(target string) age.Recipient {
+	if r := c.recipients.For(target); r != nil {
+		return r
+	}
+	c.mu.Lock()
+	a := c.siblings[target]
+	c.mu.Unlock()
+	if a.Age && c.identity != nil {
+		return GroupRecipient(c.frameKey)
+	}
+	return nil
 }
 
 // ownAge is the key calls and answers sealed to this client open with.

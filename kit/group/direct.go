@@ -645,6 +645,16 @@ func requestID() (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
+// sealTo is the age recipient a call to target is sealed to, nil for the
+// frame key. Whether target reads age at all only its announce at the relay
+// tells.
+func (g *Group) sealTo(target string) age.Recipient {
+	if g.client != nil {
+		return g.client.SealTo(target)
+	}
+	return g.recipients.For(target)
+}
+
 // newDirectRequest seals and signs call for target and wraps it in the request
 // to its direct address base.
 func (g *Group) newDirectRequest(ctx context.Context, base, target string, call relay.ProxyCall) (*http.Request, []byte, string, error) {
@@ -652,7 +662,7 @@ func (g *Group) newDirectRequest(ctx context.Context, base, target string, call 
 	if err != nil {
 		return nil, nil, "", err
 	}
-	sealed, err := relay.SealSignedCall(g.frameKey, g.recipients.For(target), g.signing, &g.identity, id, target, call)
+	sealed, err := relay.SealSignedCall(g.frameKey, g.sealTo(target), g.signing, &g.identity, id, target, call)
 	if err != nil {
 		return nil, nil, "", err
 	}

@@ -115,7 +115,7 @@ func (g *Group) uploadTo(ctx context.Context, base, target, path string, to age.
 	if err != nil {
 		return 0, nil, err
 	}
-	sealed, err := relay.SealSignedCall(g.frameKey, g.recipients.For(target), g.signing, &g.identity, id, target, relay.ProxyCall{Method: http.MethodPost, Path: uploadPrefix + path, Body: head})
+	sealed, err := relay.SealSignedCall(g.frameKey, g.sealTo(target), g.signing, &g.identity, id, target, relay.ProxyCall{Method: http.MethodPost, Path: uploadPrefix + path, Body: head})
 	if err != nil {
 		return 0, nil, err
 	}

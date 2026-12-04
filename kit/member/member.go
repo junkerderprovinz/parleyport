@@ -96,17 +96,17 @@ func FromSeed(kind Kind, seed []byte) (Identity, error) {
 	default:
 		return Identity{}, fmt.Errorf("member: unknown kind %q", kind)
 	}
-	ageKey, err := ageFromSeed(seed)
+	ageKey, err := AgeFromSeed(seed)
 	if err != nil {
 		return Identity{}, err
 	}
 	return Identity{kind: kind, key: ed25519.NewKeyFromSeed(seed), age: ageKey, recipient: ageKey.Recipient().String()}, nil
 }
 
-// ageFromSeed is the age key that goes with seed. It is drawn from the seed
+// AgeFromSeed is the age key that goes with seed. It is drawn from the seed
 // rather than at random, so every app that keeps a member's seed restores its
 // age key along with it.
-func ageFromSeed(seed []byte) (*age.HybridIdentity, error) {
+func AgeFromSeed(seed []byte) (*age.HybridIdentity, error) {
 	secret, err := hkdf.Key(sha256.New, seed, nil, "parleyport member age key v1", 32)
 	if err != nil {
 		return nil, err

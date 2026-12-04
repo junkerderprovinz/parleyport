@@ -138,3 +138,83 @@ func TestAMemberLearnsTheTargetsRecipientFromItsFirstAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestACallSealedToTheGroupOpensForEveryMemberAndShowsNothing(t *testing.T) {
+	call := SignCall(testSigning, &alphaKey, "r1", bravoID, ProxyCall{Method: http.MethodGet, Path: "/api/secret"})
+	sealed, err := SealCall(testFrameKey, GroupRecipient(testFrameKey), "r1", bravoID, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(sealed, []byte(ageHeader)) || bytes.Contains(sealed, []byte("/api/secret")) {
+		t.Fatal("the call is not an age file, or shows its path")
+	}
+	for name, own := range map[string]age.Identity{"bravo": bravoKey.Age(), "a member without an age key": nil} {
+		if got, err := OpenCall(testFrameKey, own, testSigning, "r1", bravoID, sealed); err != nil || got.Path != "/api/secret" {
+			t.Errorf("%s opened %+v, %v", name, got, err)
+		}
+	}
+	other := bytes.Repeat([]byte{7}, 32)
+	if _, err := OpenCall(other, bravoKey.Age(), testSigning, "r1", bravoID, sealed); !errors.Is(err, ErrSealed) {
+		t.Errorf("a member of another group opened the call: %v", err)
+	}
+}
+
+// A call sealed to the group binds its target only by its signature, so an
+// unsigned one would open for whichever member a relay hands it to.
+func TestAnUnsignedCallSealedToTheGroupDoesNotOpen(t *testing.T) {
+	sealed, err := SealCall(testFrameKey, GroupRecipient(testFrameKey), "r1", bravoID, ProxyCall{Method: http.MethodGet, Path: "/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenCall(testFrameKey, bravoKey.Age(), testSigning, "r1", bravoID, sealed); !errors.Is(err, ErrSealed) {
+		t.Errorf("an unsigned call to the group opened: %v", err)
+	}
+}
+
+func TestAnnouncesSayTheMemberReadsAge(t *testing.T) {
+	wire, err := sealAnnounce(testFrameKey, Announce{InstanceID: bravoID, Name: "bravo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := openAnnounce(testFrameKey, wire); !got.Age || got.Name != "bravo" {
+		t.Errorf("the announce opened as %+v", got)
+	}
+	// An announce from before age carries no mark, and calls to it stay
+	// under the frame key.
+	old, err := SealIdentity(testFrameKey, bravoID, Identity{Name: "bravo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := openAnnounce(testFrameKey, Announce{InstanceID: bravoID, Sealed: old}); got.Age {
+		t.Error("an announce from before age reads as one that reads age")
+	}
+}
+
+func recipientText(r age.Recipient) string {
+	if h, ok := r.(*age.HybridRecipient); ok {
+		return h.String()
+	}
+	return ""
+}
+
+func TestAFirstCallGoesToTheGroupsKeyOnlyForAMemberThatReadsAge(t *testing.T) {
+	c := &Client{
+		frameKey: testFrameKey, identity: &alphaKey, recipients: NewRecipients(nil, nil),
+		siblings: map[string]Announce{bravoID: {InstanceID: bravoID, Age: true}, charlieID: {InstanceID: charlieID}},
+	}
+	if got := recipientText(c.SealTo(bravoID)); got == "" || got != recipientText(GroupRecipient(testFrameKey)) {
+		t.Error("a first call to a member that reads age is not sealed to the group")
+	}
+	if c.SealTo(charlieID) != nil {
+		t.Error("a call to a member from before age is not sealed under the frame key")
+	}
+	c.recipients.Learn(testSigning, bravoID, SignResult(testSigning, &bravoKey, "r1", []byte("call"), ProxyResult{Status: http.StatusOK}))
+	if recipientText(c.SealTo(bravoID)) != bravoKey.Recipient() {
+		t.Error("a call to a member whose recipient is known is not sealed to it")
+	}
+	c.identity = nil
+	c.recipients = NewRecipients(nil, nil)
+	if c.SealTo(bravoID) != nil {
+		t.Error("an unsigned call is sealed to the group, where it would not open")
+	}
+}
