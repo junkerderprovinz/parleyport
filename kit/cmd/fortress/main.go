@@ -8,6 +8,7 @@
 //	fortress act -dir DIR [-wait 5s] MEMBER ACTION [BODY]
 //	fortress remove -dir DIR [-wait 5s] MEMBER
 //	fortress leave -dir DIR [-wait 5s]
+//	fortress components [-json] [-lang de]
 //
 // MEMBER is a member's id or the id of an app with one instance in reach.
 // join keeps no phrase: DIR holds the plugin's member key and the keys the
@@ -25,7 +26,8 @@
 // removed-here in DIR and fails until join runs again. One the members turn
 // away, since a member was taken out and the phrase has not changed since,
 // prints what it found and exits with 3, closedUntilNewPhrase on standard
-// error, until it joins with the new phrase.
+// error, until it joins with the new phrase. components lists the programs
+// the helper brings along, for the app's components card.
 package main
 
 import (
@@ -46,6 +48,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/junkerderprovinz/parleyport/kit/components"
 	"github.com/junkerderprovinz/parleyport/kit/fortress"
 	"github.com/junkerderprovinz/parleyport/kit/group"
 	"github.com/junkerderprovinz/parleyport/kit/lan"
@@ -104,7 +107,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: fortress join|members|status|act|remove|leave -dir DIR", errUsage)
+		return fmt.Errorf("%w: fortress join|members|status|act|remove|leave -dir DIR, or fortress components", errUsage)
 	}
 	verb, args := args[0], args[1:]
 	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
@@ -121,6 +124,9 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 	icon := fs.String("icon", "", "the app's logo, an SVG file the members show")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w: %v", errUsage, err)
+	}
+	if verb == "components" {
+		return listComponents(stdout, *lang, *asJSON)
 	}
 	if *dir == "" {
 		return fmt.Errorf("%w: %s needs -dir", errUsage, verb)
@@ -172,6 +178,22 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 		return errors.Join(err, os.RemoveAll(*dir))
 	}
 	return fmt.Errorf("%w: unknown command %q", errUsage, verb)
+}
+
+func listComponents(w io.Writer, lang string, asJSON bool) error {
+	list := components.List()
+	if asJSON {
+		return json.NewEncoder(w).Encode(list)
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	for _, c := range list {
+		hint := c.Hint[lang]
+		if hint == "" {
+			hint = c.Hint["en"]
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.Name, c.Version, c.License, hint)
+	}
+	return tw.Flush()
 }
 
 func join(dir string, m fortress.Membership, stdin io.Reader) error {

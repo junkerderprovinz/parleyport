@@ -21,6 +21,7 @@ import (
 
 	"go.uber.org/goleak"
 
+	"github.com/junkerderprovinz/parleyport/kit/components"
 	"github.com/junkerderprovinz/parleyport/kit/fortress"
 	"github.com/junkerderprovinz/parleyport/kit/group"
 	"github.com/junkerderprovinz/parleyport/kit/keys"
@@ -553,5 +554,24 @@ func TestAPluginJoiningAfterARemovalIsToldToWaitForTheNewPhrase(t *testing.T) {
 	code, out, stderr := cli(t, "", "members", "-dir", dir, "-json", "-wait", "5s")
 	if code != 3 || !strings.Contains(stderr, group.ClosedUntilNewPhrase) || strings.Contains(out, a.id) {
 		t.Errorf("members right after a removal: %d %s %s, want 3 and nobody", code, out, stderr)
+	}
+}
+
+func TestComponentsListsYggdrasilAndAgeWithoutAMembership(t *testing.T) {
+	code, out, stderr := cli(t, "", "components", "-json")
+	var list []components.Component
+	if code != 0 || json.Unmarshal([]byte(out), &list) != nil {
+		t.Fatalf("components -json: %d %q %q", code, out, stderr)
+	}
+	names := map[string]string{}
+	for _, c := range list {
+		names[c.Name] = c.Version
+	}
+	if names["Yggdrasil"] == "" || names["age"] == "" {
+		t.Errorf("components -json = %s", out)
+	}
+	code, out, _ = cli(t, "", "components", "-lang", "de")
+	if code != 0 || !strings.Contains(out, "Yggdrasil") || !strings.Contains(out, "eigenes Relay") {
+		t.Errorf("components -lang de: %d %q", code, out)
 	}
 }

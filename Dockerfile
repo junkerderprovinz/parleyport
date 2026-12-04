@@ -30,8 +30,9 @@ COPY --from=build /out/parleyport /usr/local/bin/parleyport
 
 # Plain HTTP on 8760, or TLS on 443 once PARLEYPORT_DOMAIN is set. The TLS
 # listener only answers its own domain, so there the health check settles for
-# the port being open.
-EXPOSE 8760 443
+# the port being open. The same port on UDP answers STUN, which members ask
+# for their public address before they link directly.
+EXPOSE 8760 443 8760/udp 443/udp
 VOLUME /var/lib/parleyport
 
 USER 99:100

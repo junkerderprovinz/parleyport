@@ -95,8 +95,9 @@ Its address shows a short page that says what it is, and that is all of ParleyPo
 
 Apps that use ParleyPort pair their instances with twelve words. Instances on the same network talk directly. Instances on different networks, behind NAT or a firewall that lets nothing in, need a third point both can dial out to, and that point is a relay. ParleyPort groups the connections that present the same relay key, a hash of your twelve words, and passes their messages between them.
 
-- **It cannot read what it carries.** Every message between two devices is encrypted with [age](https://age-encryption.org) to the device it is for, with age's post-quantum hybrid keys, and signed by the device that sent it. A relay can neither open a message nor pass it off as another's. Each device's name and an older device's messages are sealed with AES-256-GCM under a key derived from the twelve words, which the relay never sees either.
+- **It cannot read what it carries.** Every message, backup and file between two devices is encrypted with [age](https://age-encryption.org) to the device it is for, with age's post-quantum hybrid keys, and signed by the device that sent it. A relay can neither open a message nor pass it off as another's. Each device's name and an older device's messages are sealed with AES-256-GCM under a key derived from the twelve words, which the relay never sees either.
 - **It carries files between your devices when they cannot reach each other.** A backup or a file goes through a bridge, sealed end to end like every message. Your own relay sets no limit. `PARLEYPORT_BRIDGE_RATE`, `PARLEYPORT_BRIDGE_DAILY` and `PARLEYPORT_BRIDGE_MONTHLY` cap the bytes per second and per day for each group and the bytes per month for all of them together, each as a size such as `5MB` or `2GB`.
+- **It helps your devices connect directly.** On your own relay, the devices of a group link up over [Yggdrasil](https://yggdrasil-network.github.io), which runs inside each app with no service and no admin rights. The relay tells each device its public address, and two devices then try to reach each other straight through their routers. Where that works, their messages and files skip the relay. `PARLEYPORT_YGGDRASIL=off` turns this off.
 - **It keeps nothing.** No accounts, no database and no record of who connects. Client addresses are left out of its log. What any relay can still see is which instances talk and when, which is the reason to run your own.
 - **It brings its own certificate.** Give it a domain and it fetches and renews a Let's Encrypt certificate on port 443, with port 80 left closed. Without a domain it serves plain HTTP on port 8760 for a reverse proxy in front.
 - **It is small.** A few megabytes for amd64 and arm64, fine on a small VPS while your instances stay at home.
@@ -110,15 +111,15 @@ You probably do not need it: these apps use a project relay by default, and an i
 On Unraid, install **ParleyPort** from [Community Applications](https://ca.unraid.net/apps/parleyport-1ucelx3086hypv). Anywhere else, for a reverse proxy in front:
 
 ```sh
-docker run -d --name parleyport -p 8760:8760 junkerderprovinz/parleyport:latest
+docker run -d --name parleyport -p 8760:8760 -p 8760:8760/udp junkerderprovinz/parleyport:latest
 ```
 
-The proxy sends `/relay/connect` and `/relay/bridge` to port 8760 with WebSocket upgrades allowed (in Nginx Proxy Manager, switch on **Websockets Support**). Set `PARLEYPORT_PUBLIC_URL` to the address your instances dial, for example `https://relay.example.org`. If the proxy runs in another container or on another machine, also name it in `PARLEYPORT_TRUSTED_PROXIES`, for example `172.18.0.5`. Failed handshakes then count against the caller and not against the proxy that everyone comes through.
+The proxy sends `/relay/connect`, `/relay/bridge` and `/relay/ygg` to port 8760 with WebSocket upgrades allowed (in Nginx Proxy Manager, switch on **Websockets Support**). Set `PARLEYPORT_PUBLIC_URL` to the address your instances dial, for example `https://relay.example.org`. If the proxy runs in another container or on another machine, also name it in `PARLEYPORT_TRUSTED_PROXIES`, for example `172.18.0.5`. Failed handshakes then count against the caller and not against the proxy that everyone comes through. For direct connections between devices, also forward UDP on the port your instances dial, 443 for an `https` address, to port 8760/udp of the container. Without it, devices still reach each other through the relay.
 
 To let ParleyPort handle TLS itself instead, set `PARLEYPORT_DOMAIN`, forward port 443 to it and keep its certificates on a volume:
 
 ```sh
-docker run -d --name parleyport -p 443:443 \
+docker run -d --name parleyport -p 443:443 -p 443:443/udp \
   -e PARLEYPORT_DOMAIN=relay.example.org \
   -v /path/to/parleyport:/var/lib/parleyport \
   junkerderprovinz/parleyport:latest
