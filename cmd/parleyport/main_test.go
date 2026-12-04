@@ -206,12 +206,12 @@ func TestTheRelayAnswersSTUNOnTheUDPPortOfItsAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop.Close()
+	defer func() { _ = stop.Close() }()
 	client, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	got, err := punch.Reflect(client, netip.MustParseAddrPort(stop.LocalAddr().String()), time.Second)
 	if err != nil || got.String() != client.LocalAddr().String() {
 		t.Fatalf("reflected %s, %v; want %s", got, err, client.LocalAddr())

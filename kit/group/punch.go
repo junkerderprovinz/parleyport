@@ -45,18 +45,18 @@ type punchOffer struct {
 
 // openPort opens the UDP port the group punches from and asks the gateway to
 // forward it. A group without one still links through the relay.
-func (g *Group) openPort(key ed25519.PrivateKey) {
+func (g *Group) openPort(key ed25519.PrivateKey) *punch.Port {
 	p, err := punch.Listen(key, ":0")
 	if err != nil {
 		log.Printf("group: no port to punch from: %v", err)
-		return
+		return nil
 	}
-	g.port = p
 	g.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(g.ctx, 2*gatherTimeout)
 		defer cancel()
 		_, _ = p.Map(ctx)
 	})
+	return p
 }
 
 // stunAddr is where the relay answers STUN: its host on the port of its
@@ -89,7 +89,7 @@ func (g *Group) candidates(ctx context.Context) []string {
 	ctx, cancel := context.WithTimeout(ctx, gatherTimeout)
 	defer cancel()
 	var out []string
-	for _, c := range g.port.Candidates(ctx, g.stunAddr(ctx)) {
+	for _, c := range g.punchPort().Candidates(ctx, g.stunAddr(ctx)) {
 		out = append(out, c.String())
 	}
 	return out
@@ -126,7 +126,7 @@ func (g *Group) fitsWide(id string, key []byte) bool {
 // punchAll starts a punch to every approved member this instance should
 // start one to.
 func (g *Group) punchAll(now time.Time) {
-	if g.port == nil || !g.linked() {
+	if g.punchPort() == nil || !g.linked() {
 		return
 	}
 	var due []string
@@ -167,7 +167,11 @@ func (g *Group) punchTo(id string) {
 	ctx, cancel := context.WithTimeout(g.ctx, punchTimeout+callTimeout)
 	defer cancel()
 	token := punch.NewToken()
-	body, _ := json.Marshal(punchOffer{Token: token[:], Key: g.ygg.PublicKey(), Candidates: g.candidates(ctx)})
+	port, node := g.punchPort(), g.node()
+	if port == nil || node == nil {
+		return
+	}
+	body, _ := json.Marshal(punchOffer{Token: token[:], Key: node.PublicKey(), Candidates: g.candidates(ctx)})
 	status, out, err := g.Call(ctx, id, http.MethodPost, punchPath, body)
 	var ans punchOffer
 	if err != nil || status != http.StatusOK || json.Unmarshal(out, &ans) != nil || !g.fitsWide(id, ans.Key) {
@@ -175,18 +179,19 @@ func (g *Group) punchTo(id string) {
 	}
 	pctx, pcancel := context.WithTimeout(ctx, punchTimeout)
 	defer pcancel()
-	conn, err := g.port.Connect(pctx, token, ed25519.PublicKey(ans.Key), parseCandidates(ans.Candidates), true)
+	conn, err := port.Connect(pctx, token, ed25519.PublicKey(ans.Key), parseCandidates(ans.Candidates), true)
 	if err != nil {
 		return
 	}
-	g.linkDirect(id, conn, ans.Key)
+	g.linkDirect(id, node, conn, ans.Key)
 }
 
 // answerPunch takes member id's offer of a punch: it starts its own side and
 // answers with its candidates.
 func (g *Group) answerPunch(id string, body []byte) (int, []byte) {
 	var offer punchOffer
-	if g.port == nil || !g.linked() {
+	port, node := g.punchPort(), g.node()
+	if port == nil || node == nil || node.Links() == 0 {
 		return http.StatusNotFound, nil
 	}
 	if json.Unmarshal(body, &offer) != nil || len(offer.Token) != len(punch.Token{}) || !g.fitsWide(id, offer.Key) {
@@ -202,27 +207,28 @@ func (g *Group) answerPunch(id string, body []byte) (int, []byte) {
 		g.wg.Done()
 		return http.StatusConflict, nil
 	}
-	ans, _ := json.Marshal(punchOffer{Token: offer.Token, Key: g.ygg.PublicKey(), Candidates: g.candidates(g.ctx)})
+	ans, _ := json.Marshal(punchOffer{Token: offer.Token, Key: node.PublicKey(), Candidates: g.candidates(g.ctx)})
 	go func() {
 		defer g.wg.Done()
 		ctx, cancel := context.WithTimeout(g.ctx, punchTimeout+callTimeout)
 		defer cancel()
-		conn, err := g.port.Connect(ctx, punch.Token(offer.Token), ed25519.PublicKey(offer.Key), parseCandidates(offer.Candidates), false)
+		conn, err := port.Connect(ctx, punch.Token(offer.Token), ed25519.PublicKey(offer.Key), parseCandidates(offer.Candidates), false)
 		if err != nil {
 			return
 		}
-		g.linkDirect(id, conn, offer.Key)
+		g.linkDirect(id, node, conn, offer.Key)
 	}()
 	return http.StatusOK, ans
 }
 
-// linkDirect runs the link to member id's node over conn until it ends.
-func (g *Group) linkDirect(id string, conn net.Conn, key []byte) {
+// linkDirect runs the link from node to member id's node over conn until it
+// ends.
+func (g *Group) linkDirect(id string, node *ygg.Node, conn net.Conn, key []byte) {
 	g.mu.Lock()
 	g.direct[id] = true
 	g.mu.Unlock()
 	g.stir()
-	_ = g.ygg.HandleConn(conn, ed25519.PublicKey(key))
+	_ = node.HandleConn(conn, ed25519.PublicKey(key))
 	g.mu.Lock()
 	delete(g.direct, id)
 	g.punched[id] = time.Now()

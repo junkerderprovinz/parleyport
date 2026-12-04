@@ -51,8 +51,19 @@ func TestMembersOnAnOwnRelayReachEachOtherOverYggdrasil(t *testing.T) {
 
 func TestAGroupOffAnOwnRelayRunsNoYggdrasilNode(t *testing.T) {
 	a := open(t, "alpha", setup{})
-	if a.g.ygg != nil {
+	if a.g.node() != nil {
 		t.Error("a group off any own relay started a Yggdrasil node")
+	}
+}
+
+// A node, its stack and its UDP port cost something, and a relay from before
+// Yggdrasil never links one.
+func TestAGroupOnAnOwnRelayWithoutNodesRunsNone(t *testing.T) {
+	a := open(t, "alpha", setup{relay: relayServer(t)})
+	waitFor(t, "alpha on the relay", a.g.RelayConnected)
+	time.Sleep(time.Second)
+	if a.g.node() != nil || a.g.punchPort() != nil {
+		t.Error("a group whose relay offers no Yggdrasil started a node")
 	}
 }
 

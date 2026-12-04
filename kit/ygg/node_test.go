@@ -32,7 +32,7 @@ func link(t *testing.T, a, b *Node) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	accepted := make(chan net.Conn, 1)
 	go func() {
 		c, err := l.Accept()
@@ -78,11 +78,11 @@ func TestLinkedNodesReachEachOtherOverTCP(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		_, _ = io.Copy(c, c)
 	}()
 	c := dialRetrying(t, b, net.JoinHostPort(a.Address().String(), "80"))
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if _, err := c.Write([]byte("hello")); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestCloseEndsTheLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	go func() {
 		if c, err := l.Accept(); err == nil {
 			_ = b.HandleConn(c, a.PublicKey())
@@ -135,8 +135,11 @@ func TestCloseEndsTheLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- a.HandleConn(c, b.PublicKey()) }()
+	done := make(chan struct{})
+	go func() {
+		_ = a.HandleConn(c, b.PublicKey())
+		close(done)
+	}()
 	time.Sleep(200 * time.Millisecond)
 	_ = a.Close()
 	select {
@@ -189,11 +192,11 @@ func TestTrafficTakesADirectLinkPastAHub(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		_, _ = io.Copy(io.Discard, c)
 	}()
 	c := dialRetrying(t, a, net.JoinHostPort(b.Address().String(), "80"))
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	beforeHub, beforeDirect := viaHub.Load(), direct.Load()
 	if _, err := c.Write(make([]byte, 8<<20)); err != nil {
 		t.Fatal(err)

@@ -161,7 +161,7 @@ func main() {
 		if stun, err := listenSTUN(addr); err != nil {
 			log.Printf("no STUN on UDP %s, members link through the relay alone: %v", addr, err)
 		} else {
-			defer stun.Close()
+			defer func() { _ = stun.Close() }()
 		}
 	}
 	srv := &http.Server{Handler: mux, ErrorLog: log.New(logOut, "", log.LstdFlags)}

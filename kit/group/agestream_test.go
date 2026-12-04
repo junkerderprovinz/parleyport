@@ -94,7 +94,7 @@ func TestAStreamComesInSealedPiecesToAMemberThatDoesNotAsk(t *testing.T) {
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("a stream without the ask = %d, %v", status, err)
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	got, err := io.ReadAll(body)
 	if err != nil || !bytes.Equal(got, backupOf(size)) {
 		t.Fatalf("read %d bytes, %v", len(got), err)

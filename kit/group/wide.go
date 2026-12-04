@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/junkerderprovinz/parleyport/kit/punch"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
 	"github.com/junkerderprovinz/parleyport/kit/ygg"
 )
@@ -33,38 +34,79 @@ const (
 	oldRelayRetry = 30 * time.Minute
 )
 
-// startYggdrasil starts the node of a group on its own relay, its listener
-// and the loop that keeps it linked to the relay.
-func (g *Group) startYggdrasil(key ed25519.PrivateKey) error {
+// wideNode is what a group runs once its relay links it to Yggdrasil: the
+// node, the server for direct calls on its address and the port it punches
+// from, nil when it has none.
+type wideNode struct {
+	node *ygg.Node
+	srv  *http.Server
+	port *punch.Port
+}
+
+// startYggdrasil starts the loop that links a group on its own relay to the
+// relay's node. The node itself comes up with the first link, so a relay
+// without nodes costs the group nothing.
+func (g *Group) startYggdrasil(key ed25519.PrivateKey) {
+	g.wg.Go(func() { g.keepLinked(key) })
+}
+
+// nodeUp starts the node, its listener and its port, unless they run
+// already or the group is closing.
+func (g *Group) nodeUp(key ed25519.PrivateKey) (*wideNode, error) {
+	g.yggMu.Lock()
+	defer g.yggMu.Unlock()
+	if w := g.yggUp.Load(); w != nil {
+		return w, nil
+	}
+	if err := g.ctx.Err(); err != nil {
+		return nil, err
+	}
 	node, err := ygg.New(key)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	l, err := node.Listen(widePort)
 	if err != nil {
 		_ = node.Close()
-		return err
+		return nil, err
 	}
 	mux := http.NewServeMux()
 	mux.Handle(DirectPath, g.DirectHandler())
-	g.ygg = node
-	g.openPort(key)
-	g.wideSrv = &http.Server{Handler: mux, ReadHeaderTimeout: callTimeout}
-	g.wg.Go(func() { _ = g.wideSrv.Serve(l) })
-	g.wg.Go(func() { g.keepLinked(key) })
+	w := &wideNode{node: node, srv: &http.Server{Handler: mux, ReadHeaderTimeout: callTimeout}, port: g.openPort(key)}
+	g.wg.Go(func() { _ = w.srv.Serve(l) })
+	g.yggUp.Store(w)
+	return w, nil
+}
+
+// stopYggdrasil ends the node, its listener, its port and every link.
+func (g *Group) stopYggdrasil() {
+	g.yggMu.Lock()
+	defer g.yggMu.Unlock()
+	w := g.yggUp.Swap(nil)
+	if w == nil {
+		return
+	}
+	_ = w.srv.Close()
+	if w.port != nil {
+		_ = w.port.Close()
+	}
+	_ = w.node.Close()
+}
+
+// node is the group's Yggdrasil node, nil while none runs.
+func (g *Group) node() *ygg.Node {
+	if w := g.yggUp.Load(); w != nil {
+		return w.node
+	}
 	return nil
 }
 
-// stopYggdrasil ends the node, its listener and every link.
-func (g *Group) stopYggdrasil() {
-	if g.ygg == nil {
-		return
+// punchPort is the port the group punches from, nil while it has none.
+func (g *Group) punchPort() *punch.Port {
+	if w := g.yggUp.Load(); w != nil {
+		return w.port
 	}
-	_ = g.wideSrv.Close()
-	if g.port != nil {
-		_ = g.port.Close()
-	}
-	_ = g.ygg.Close()
+	return nil
 }
 
 // keepLinked links the node to the relay's node for the group and links it
@@ -78,8 +120,14 @@ func (g *Group) keepLinked(key ed25519.PrivateKey) {
 			cancel()
 			switch {
 			case err == nil:
+				w, uerr := g.nodeUp(key)
+				if uerr != nil {
+					_ = conn.Close()
+					wait = linkRetryMax
+					break
+				}
 				g.linkedUp()
-				_ = g.ygg.HandleConn(conn, hub)
+				_ = w.node.HandleConn(conn, hub)
 				g.stir()
 				wait = linkRetry
 			case errors.Is(err, relay.ErrNoYggdrasil):
@@ -117,16 +165,18 @@ func (g *Group) linkedUp() {
 
 // linked reports whether the node has a link to carry calls over.
 func (g *Group) linked() bool {
-	return g.ygg != nil && g.ygg.Links() > 0
+	n := g.node()
+	return n != nil && n.Links() > 0
 }
 
 // wideURL is where this instance takes direct calls over Yggdrasil, "" while
 // it has no link.
 func (g *Group) wideURL() string {
-	if !g.linked() {
+	n := g.node()
+	if n == nil || n.Links() == 0 {
 		return ""
 	}
-	return "http://" + net.JoinHostPort(g.ygg.Address().String(), strconv.Itoa(widePort))
+	return "http://" + net.JoinHostPort(n.Address().String(), strconv.Itoa(widePort))
 }
 
 // isWide reports whether u is an address on Yggdrasil.
@@ -174,10 +224,11 @@ func (g *Group) dialDirect(ctx context.Context, network, addr string) (net.Conn,
 	if err != nil || !ygg.Owns(ap.Addr()) {
 		return (&net.Dialer{Timeout: directDialTimeout}).DialContext(ctx, network, addr)
 	}
-	if g.ygg == nil {
+	n := g.node()
+	if n == nil {
 		return nil, ygg.ErrNoLink
 	}
 	ctx, cancel := context.WithTimeout(ctx, directDialTimeout)
 	defer cancel()
-	return g.ygg.DialContext(ctx, network, addr)
+	return n.DialContext(ctx, network, addr)
 }

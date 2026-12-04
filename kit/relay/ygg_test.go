@@ -73,7 +73,7 @@ func echoOver(t *testing.T, alpha, bravo *Client) (net.Conn, *ygg.Node) {
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		_, _ = io.Copy(c, c)
 	}()
 	addr := net.JoinHostPort(nodeA.Address().String(), "80")
@@ -175,7 +175,7 @@ func TestCloseStopsEveryNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	waitFor(t, "a node for the key", func() bool { return s.yggHubs() == 1 })
 	s.Close()
 	if n := s.yggHubs(); n != 0 {

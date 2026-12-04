@@ -16,8 +16,8 @@ func TestMembersOnAnOwnRelayPunchADirectLink(t *testing.T) {
 		b.g.mu.Unlock()
 		return da && db
 	})
-	if a.g.ygg.Links() != 2 || b.g.ygg.Links() != 2 {
-		t.Errorf("links: alpha %d, bravo %d, want the relay and each other", a.g.ygg.Links(), b.g.ygg.Links())
+	if a.g.node().Links() != 2 || b.g.node().Links() != 2 {
+		t.Errorf("links: alpha %d, bravo %d, want the relay and each other", a.g.node().Links(), b.g.node().Links())
 	}
 	status, body, err := call(t, a, b, http.MethodPost, "/api/echo", []byte("past the relay"))
 	if err != nil || status != http.StatusOK || string(body) != "past the relay" {

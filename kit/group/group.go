@@ -36,7 +36,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"slices"
@@ -49,9 +48,7 @@ import (
 	"github.com/junkerderprovinz/parleyport/kit/keys"
 	"github.com/junkerderprovinz/parleyport/kit/lan"
 	"github.com/junkerderprovinz/parleyport/kit/member"
-	"github.com/junkerderprovinz/parleyport/kit/punch"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
-	"github.com/junkerderprovinz/parleyport/kit/ygg"
 )
 
 // DirectPath is where an app mounts DirectHandler.
@@ -273,9 +270,8 @@ type Group struct {
 	store       Store
 	lan         *lan.Service
 	client      *relay.Client
-	ygg         *ygg.Node
-	wideSrv     *http.Server
-	port        *punch.Port
+	yggUp       atomic.Pointer[wideNode]
+	yggMu       sync.Mutex
 	relayURL    string
 	punches     chan struct{}
 	onRemoved   func()
@@ -477,10 +473,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		return nil, err
 	}
 	if cfg.Relay == RelayOwn && g.client != nil {
-		// Without the node the group still has the network and the relay.
-		if err := g.startYggdrasil(cfg.Identity.Yggdrasil(string(cfg.Domain))); err != nil {
-			log.Printf("group: no Yggdrasil node: %v", err)
-		}
+		g.startYggdrasil(cfg.Identity.Yggdrasil(string(cfg.Domain)))
 	}
 	if g.onChange != nil {
 		listed := g.digest()

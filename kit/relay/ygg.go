@@ -259,7 +259,7 @@ func (c *meteredConn) Read(p []byte) (int, error) {
 		limiter, lerr := c.server.bridges.carry(c.key, n, c.server.BridgeLimits)
 		if lerr != nil {
 			c.err = lerr
-			_ = c.Conn.Close()
+			_ = c.Close()
 			return n, lerr
 		}
 		if limiter != nil {
