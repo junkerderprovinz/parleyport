@@ -102,6 +102,14 @@ export function conflictPath(path: string, loser: Entry): string {
   return `${path.slice(0, path.length - ext.length)} (conflict ${by} ${(loser.hash ?? '').slice(0, 6)})${ext}`;
 }
 
+/** The note a conflict copy belongs to, read back from the name conflictPath gave it. */
+export function conflictOf(copy: string, hash: string): { path: string; moved: string } | null {
+  const m = /^(.*) \(conflict (.+) ([0-9a-f]{6})\)((?:\.[^./ ]+)?)$/.exec(copy);
+  if (!m) return null;
+  const [, stem = '', moved = '', short = '', ext = ''] = m;
+  return hash.startsWith(short) ? { path: stem + ext, moved } : null;
+}
+
 const json = (v: unknown): Answer => ({ status: 200, body: utf8(JSON.stringify(v)) });
 
 export class SyncEngine {
@@ -283,13 +291,20 @@ export class SyncEngine {
         done.add(from).add(r.renamedTo);
       }
     }
+    const arrived: string[] = [];
     for (const [path, r] of entries) {
       if (done.has(path)) continue;
       try {
-        await this.applyOne(peer, path, r);
+        if (await this.applyOne(peer, path, r)) arrived.push(path);
       } catch (e) {
         this.log(`${path}: ${(e as Error).message}`);
       }
+    }
+    // A copy another device made is a conflict here too, or only that device would list it.
+    for (const copy of arrived) {
+      const c = conflictOf(copy, this.state.entries[copy]?.hash ?? '');
+      const kept = c && this.state.entries[c.path];
+      if (c && kept?.hash) this.opts.onConflict?.({ path: c.path, copy, kept: kept.by, moved: c.moved });
     }
   }
 
@@ -309,17 +324,17 @@ export class SyncEngine {
     return true;
   }
 
-  private async applyOne(peer: string, path: string, r: Entry): Promise<void> {
+  private async applyOne(peer: string, path: string, r: Entry): Promise<boolean> {
     const { store } = this.opts;
     await this.refresh(path);
     const l = this.state.entries[path];
     if (!l) {
       if (r.hash !== null) await store.write(path, await this.fetch(peer, path, r));
       this.adopt(path, r);
-      return;
+      return r.hash !== null;
     }
     const order = compare(r.versions, l.versions);
-    if (order === 'equal' || order === 'before') return;
+    if (order === 'equal' || order === 'before') return false;
     if (order === 'after') {
       if (r.hash === null) {
         if (await store.exists(path)) await store.remove(path);
@@ -327,24 +342,25 @@ export class SyncEngine {
         await store.write(path, await this.fetch(peer, path, r));
       }
       this.adopt(path, r);
-      return;
+      return false;
     }
     const versions = merge(l.versions, r.versions);
     if (r.hash === l.hash) {
       this.adopt(path, l, versions);
-      return;
+      return false;
     }
     // An edit beats a deletion, whichever side made it.
     if (r.hash === null) {
       this.adopt(path, l, versions);
-      return;
+      return false;
     }
     if (l.hash === null) {
       await store.write(path, await this.fetch(peer, path, r));
       this.adopt(path, r, versions);
-      return;
+      return false;
     }
     await this.conflict(peer, path, l, r, versions);
+    return false;
   }
 
   private async conflict(peer: string, path: string, l: Entry, r: Entry, versions: Versions): Promise<void> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
-import { SyncEngine } from '../src/sync/engine';
+import { type Conflict, SyncEngine } from '../src/sync/engine';
 import { MemoryStore } from '../src/sync/memoryStore';
 import type { Answer } from '../src/sync/relay';
 
@@ -11,7 +11,7 @@ interface Device {
   engine: SyncEngine;
   store: MemoryStore;
   calls: string[];
-  conflicts: string[];
+  conflicts: Conflict[];
 }
 
 function network() {
@@ -20,7 +20,7 @@ function network() {
   function add(id: string, opts: { chunkBytes?: number } = {}): Device {
     const store = new MemoryStore();
     const calls: string[] = [];
-    const conflicts: string[] = [];
+    const conflicts: Conflict[] = [];
     const engine = new SyncEngine({
       id,
       name: id.toUpperCase(),
@@ -34,7 +34,7 @@ function network() {
           return devices.get(target)!.engine.serve({ from: id, method, path, body: body ?? new Uint8Array() });
         },
       },
-      onConflict: (c) => conflicts.push(c.copy),
+      onConflict: (c) => conflicts.push(c),
     });
     const d = { engine, store, calls, conflicts };
     devices.set(id, d);
@@ -179,6 +179,35 @@ describe('concurrent edits', () => {
     expect(copy).toBeDefined();
     expect([main, await text(a, copy)].sort()).toEqual(['Fassung von A', 'Fassung von B']);
     expect(a.conflicts.length + b.conflicts.length).toBeGreaterThan(0);
+  });
+
+  it('lists the conflict on the device that only received the copy', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await write(a, 'n.md', 'Fassung von A');
+    await write(b, 'n.md', 'Fassung von B');
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    expect(a.conflicts).toHaveLength(1);
+    expect(b.conflicts).toEqual(a.conflicts);
+  });
+
+  it('lists a conflict that happened before the device joined', async () => {
+    const net = network();
+    const a = net.add('a');
+    const b = net.add('b');
+    const late = net.add('late');
+    net.link('a', 'b');
+    await write(a, 'Liste.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await write(a, 'Liste.md', 'A');
+    await write(b, 'Liste.md', 'B');
+    await a.engine.pullFrom('b');
+    net.link('late', 'a');
+    await late.engine.pullFrom('a');
+    expect(late.conflicts).toEqual(a.conflicts);
+    expect(late.conflicts[0]?.path).toBe('Liste.md');
   });
 
   it('converges when both resolve the same conflict at once', async () => {
