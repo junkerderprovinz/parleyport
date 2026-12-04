@@ -52,6 +52,12 @@ export default class ParleyPortSync extends Plugin {
 
     this.app.workspace.onLayoutReady(async () => {
       const { vault } = this.app;
+      // A copy can go while the plugin is off, and then nothing reports it.
+      const open = this.data.conflicts.filter((c) => vault.getAbstractFileByPath(c.copy) instanceof TFile);
+      if (open.length !== this.data.conflicts.length) {
+        this.data.conflicts = open;
+        await this.save();
+      }
       const watch = (f: { path: string }, fn: (p: SyncPeer) => Promise<void>) => {
         if (this.peer && f instanceof TFile) void fn(this.peer);
       };
