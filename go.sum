@@ -65,8 +65,8 @@ github.com/junkerderprovinz/ironwood v0.0.0-20261204000050-1ccf75e01285 h1:tDMES
 github.com/junkerderprovinz/ironwood v0.0.0-20261204000050-1ccf75e01285/go.mod h1:JN7NP9adl/mqiyZVyDZlPgoDEv/97Fl0GchQSwxt4GM=
 github.com/junkerderprovinz/yggdrasil-go v0.5.16-0.20261204003708-324425816798 h1:zovaTBeMYw6L4JxB7y452pYEjS8Ez7BqvbYpgIiZbaM=
 github.com/junkerderprovinz/yggdrasil-go v0.5.16-0.20261204003708-324425816798/go.mod h1:jf/m044QmVMfU2BHoRyuEjB9QCWBegLTw0AzEqj+Xa4=
-github.com/junkerderprovinz/yggstack v0.0.0-20261204015354-0ac68a5f73bf h1:eBbnoT9u1djSHcLVQ/uf+3B07+CTJUgvg1Fg/lnqw5E=
-github.com/junkerderprovinz/yggstack v0.0.0-20261204015354-0ac68a5f73bf/go.mod h1:PZcCyRcCRhulMoU9LoWPnrZoT/aQYqVuHbKzmcXftiA=
+github.com/junkerderprovinz/yggstack v0.0.0-20261204032824-fc43ede7090d h1:4grXHe8uEhznvxY2G6nSLN9MZLngtRwPGnhkruZr6go=
+github.com/junkerderprovinz/yggstack v0.0.0-20261204032824-fc43ede7090d/go.mod h1:PZcCyRcCRhulMoU9LoWPnrZoT/aQYqVuHbKzmcXftiA=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
 github.com/kr/pretty v0.3.1/go.mod h1:hoEshYVHaxMs3cyo3Yncou5ZscifuDolrwPKZanG3xk=
 github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=
