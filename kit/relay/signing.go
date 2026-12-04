@@ -74,11 +74,12 @@ func SealSignedCall(frameKey []byte, to age.Recipient, sg keys.Signing, id *memb
 // SignResult is r signed by id as its answer to the call that arrived sealed as
 // sealedCall under requestID. A nil id leaves it unsigned.
 func SignResult(sg keys.Signing, id *member.Identity, requestID string, sealedCall []byte, r ProxyResult) ProxyResult {
-	r.Key, r.Sig, r.Age, r.AgeSig = nil, nil, "", nil
+	r.Key, r.Sig, r.Age, r.AgeSig, r.Streams = nil, nil, "", nil, ""
 	if id != nil {
 		r.Key = id.Public()
 		r.Sig = id.Sign(ResultMessage(sg, requestID, id.ID(), sealedCall, r))
 		r.Age, r.AgeSig = nameRecipient(sg, id)
+		r.Streams = StreamsAge
 	}
 	return r
 }

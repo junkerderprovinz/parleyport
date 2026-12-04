@@ -343,7 +343,13 @@ type ProxyResult struct {
 	// do the caller's.
 	Age    string `json:"age,omitempty"`
 	AgeSig []byte `json:"ageSig,omitempty"`
+	// Streams is StreamsAge from a member that takes streams and uploads as
+	// age files.
+	Streams string `json:"streams,omitempty"`
 }
+
+// StreamsAge marks a member that takes streams and uploads as age files.
+const StreamsAge = "age"
 
 // stamp is call with requestID and, unless Sent is set, the current time.
 func stamp(requestID string, call ProxyCall) ProxyCall {

@@ -94,6 +94,8 @@ type Recipients struct {
 	mu      sync.Mutex
 	known   map[string]recipient
 	onLearn func(id, recipient string)
+	// ageStreams are the members that said they take streams as age files.
+	ageStreams map[string]bool
 }
 
 type recipient struct {
@@ -104,7 +106,7 @@ type recipient struct {
 // NewRecipients starts from known, as kept from an earlier run, and calls
 // onLearn, if set, with every recipient learned that it did not know.
 func NewRecipients(known map[string]string, onLearn func(id, recipient string)) *Recipients {
-	r := &Recipients{known: map[string]recipient{}, onLearn: onLearn}
+	r := &Recipients{known: map[string]recipient{}, onLearn: onLearn, ageStreams: map[string]bool{}}
 	for id, text := range known {
 		if parsed, err := age.ParseHybridRecipient(text); err == nil && len(r.known) < maxRecipients {
 			r.known[id] = recipient{text, parsed}
@@ -140,6 +142,20 @@ func (r *Recipients) For(id string) age.Recipient {
 	return nil
 }
 
+// AgeStreamTo is the recipient to send member id a stream or an upload to as
+// an age file, nil when it named none or takes streams only in pieces.
+func (r *Recipients) AgeStreamTo(id string) age.Recipient {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if k, ok := r.known[id]; ok && r.ageStreams[id] {
+		return k.r
+	}
+	return nil
+}
+
 // Learn keeps the recipient that res names for target, if target's own key,
 // the one its id is made from, signed it.
 func (r *Recipients) Learn(sg keys.Signing, target string, res ProxyResult) {
@@ -147,6 +163,11 @@ func (r *Recipients) Learn(sg keys.Signing, target string, res ProxyResult) {
 		return
 	}
 	r.mu.Lock()
+	if res.Streams == StreamsAge && len(r.ageStreams) < maxRecipients {
+		r.ageStreams[target] = true
+	} else if res.Streams != StreamsAge {
+		delete(r.ageStreams, target)
+	}
 	if r.known[target].text == res.Age || len(r.known) >= maxRecipients {
 		r.mu.Unlock()
 		return

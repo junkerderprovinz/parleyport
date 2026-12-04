@@ -106,6 +106,21 @@ func TestRecipientsLearnWhatTheTargetSignedAlone(t *testing.T) {
 	}
 }
 
+func TestStreamsGoAsAgeFilesOnlyToAMemberThatSaysItTakesThem(t *testing.T) {
+	r := NewRecipients(nil, nil)
+	signed := SignResult(testSigning, &bravoKey, "r1", []byte("call"), ProxyResult{Status: http.StatusOK})
+	r.Learn(testSigning, bravoID, signed)
+	if r.AgeStreamTo(bravoID) == nil {
+		t.Fatal("a member that takes age streams gets none")
+	}
+	// An answer from before age streams names the recipient alone.
+	signed.Streams = ""
+	r.Learn(testSigning, bravoID, signed)
+	if r.AgeStreamTo(bravoID) != nil || r.For(bravoID) == nil {
+		t.Error("a member that went back to an older version still gets age streams")
+	}
+}
+
 func TestAMemberLearnsTheTargetsRecipientFromItsFirstAnswer(t *testing.T) {
 	addr := bridgeRelayOn(t, New())
 	bravo := startClient(t, addr, bridgeKey, bravoID, func(context.Context, ProxyCall) (int, []byte) {

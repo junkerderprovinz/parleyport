@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
 
@@ -63,8 +64,11 @@ var (
 )
 
 type streamHead struct {
-	Length int64  `json:"length"`
-	Key    []byte `json:"key"`
+	Length int64 `json:"length"`
+	// Key is what the pieces are sealed under, and Format is formatAge for a
+	// body sent as an age file instead.
+	Key    []byte `json:"key,omitempty"`
+	Format string `json:"format,omitempty"`
 }
 
 type streamEnd struct {
@@ -101,7 +105,8 @@ func streamAEAD(key []byte) (cipher.AEAD, error) {
 // body.
 func (g *Group) Stream(ctx context.Context, id, path string) (int, io.ReadCloser, error) {
 	urls, relayed := g.routesTo(id)
-	call := relay.ProxyCall{Method: http.MethodGet, Path: streamPrefix + path}
+	ask, _ := json.Marshal(streamAsk{Format: formatAge})
+	call := relay.ProxyCall{Method: http.MethodGet, Path: streamPrefix + path, Body: ask}
 	err := ErrUnreachable
 	if relayed {
 		err = ErrNotDirect
@@ -192,20 +197,24 @@ func (g *Group) streamFrom(ctx context.Context, base, target string, call relay.
 	if res.Status != http.StatusOK || json.Unmarshal(res.Body, &head) != nil || head.Length < 0 {
 		return fail(fmt.Errorf("%w: %s began it unreadably", ErrStreamBroken, base))
 	}
-	aead, err := streamAEAD(head.Key)
-	if err != nil {
-		return fail(fmt.Errorf("%w: %s began it unreadably", ErrStreamBroken, base))
+	verify := func(end []byte, sig []byte) bool {
+		return relay.VerifyResult(g.signing, id, target, sealed,
+			relay.ProxyResult{Status: http.StatusOK, Body: end, Key: res.Key, Sig: sig})
+	}
+	var body io.ReadCloser
+	if head.Format == formatAge {
+		body = &ageReader{body: resp.Body, src: br, cancel: cancel, own: g.identity.Age(), length: head.Length, sum: sha256.New(), verify: verify}
+	} else {
+		aead, err := streamAEAD(head.Key)
+		if err != nil {
+			return fail(fmt.Errorf("%w: %s began it unreadably", ErrStreamBroken, base))
+		}
+		body = &streamReader{body: resp.Body, br: br, cancel: cancel, aead: aead, length: head.Length, sum: sha256.New(), verify: verify}
 	}
 	if !timer.Stop() {
 		return fail(fmt.Errorf("%w directly at %s: %w", ErrUnreachable, base, context.DeadlineExceeded))
 	}
-	return http.StatusOK, &streamReader{
-		body: resp.Body, br: br, cancel: cancel, aead: aead, length: head.Length, sum: sha256.New(),
-		verify: func(end []byte, sig []byte) bool {
-			return relay.VerifyResult(g.signing, id, target, sealed,
-				relay.ProxyResult{Status: http.StatusOK, Body: end, Key: res.Key, Sig: sig})
-		},
-	}, nil
+	return http.StatusOK, body, nil
 }
 
 // readPiece reads one piece of kind, of at most limit bytes.
@@ -352,6 +361,10 @@ func (g *Group) serveStream(ctx context.Context, w http.ResponseWriter, req inbo
 	// The call is read, so its deadline would only cut the stream short.
 	_ = rc.SetReadDeadline(time.Time{})
 	s := &streamWriter{g: g, ctx: ctx, w: w, rc: rc, req: req, header: http.Header{}}
+	var ask streamAsk
+	if json.Unmarshal(call.Body, &ask) == nil && ask.Format == formatAge {
+		s.to = call.ReplyTo(g.signing)
+	}
 	if !s.serve(hreq) {
 		return
 	}
@@ -374,6 +387,10 @@ type streamWriter struct {
 	aead    cipher.AEAD
 	count   uint64
 	piece   []byte
+	// to is the caller's recipient for a stream sent as an age file, which
+	// file is aw.
+	to      age.Recipient
+	aw      io.WriteCloser
 	started bool
 	// unmeasured is a 200 without a Content-Length, failed a stream that
 	// cannot end well any more.
@@ -432,6 +449,13 @@ func (s *streamWriter) Write(p []byte) (int, error) {
 	}
 	s.sum.Write(p)
 	s.sent += int64(len(p))
+	if s.aw != nil {
+		n, err := s.aw.Write(p)
+		if err != nil {
+			s.failed = true
+		}
+		return n, err
+	}
 	written := 0
 	for len(p) > 0 {
 		n := min(len(p), pieceBytes-len(s.piece))
@@ -454,25 +478,35 @@ func (s *streamWriter) start() {
 		s.unmeasured, s.failed = true, true
 		return
 	}
-	key := make([]byte, 32)
-	_, _ = rand.Read(key)
-	aead, err := streamAEAD(key)
-	if err != nil {
-		s.failed = true
-		return
+	h := streamHead{Length: length, Format: formatAge}
+	if s.to == nil {
+		h = streamHead{Length: length, Key: make([]byte, 32)}
+		_, _ = rand.Read(h.Key)
+		aead, err := streamAEAD(h.Key)
+		if err != nil {
+			s.failed = true
+			return
+		}
+		s.aead = aead
 	}
-	head, _ := json.Marshal(streamHead{Length: length, Key: key})
+	head, _ := json.Marshal(h)
 	resp, err := s.g.response(s.req, http.StatusOK, head)
 	if err != nil {
 		s.failed = true
 		return
 	}
 	raw, _ := json.Marshal(resp)
-	s.length, s.aead, s.sum, s.started = length, aead, sha256.New(), true
+	s.length, s.sum, s.started = length, sha256.New(), true
 	s.w.Header().Set("Content-Type", streamType)
 	s.w.WriteHeader(http.StatusOK)
 	if err := s.send(pieceHead, raw); err != nil {
 		s.failed = true
+		return
+	}
+	if s.to != nil {
+		if s.aw, err = age.Encrypt(timedWriter{s.w, s.rc}, s.to); err != nil {
+			s.failed = true
+		}
 	}
 }
 
@@ -540,6 +574,11 @@ func (s *streamWriter) finish(path string) {
 	sum := s.sum.Sum(nil)
 	signed := relay.SignResult(s.g.signing, &s.g.identity, s.req.RequestID, s.req.Sealed,
 		relay.ProxyResult{Status: http.StatusOK, Body: endBody(s.length, sum)})
-	end, _ := json.Marshal(streamEnd{Length: s.length, SHA256: hex.EncodeToString(sum), Sig: signed.Sig})
-	_ = s.seal(pieceEnd, end)
+	end := streamEnd{Length: s.length, SHA256: hex.EncodeToString(sum), Sig: signed.Sig}
+	if s.aw != nil {
+		_ = writeAgeEnd(s.aw, end)
+		return
+	}
+	raw, _ := json.Marshal(end)
+	_ = s.seal(pieceEnd, raw)
 }

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	"github.com/junkerderprovinz/parleyport/kit/member"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
@@ -58,7 +59,7 @@ func (g *Group) Upload(ctx context.Context, id, path string, body io.Reader, n i
 		if relayed && g.down(u, time.Now()) {
 			continue
 		}
-		status, out, uerr := g.uploadTo(ctx, u, id, path, src, n, g.uploader)
+		status, out, uerr := g.uploadTo(ctx, u, id, path, g.recipients.AgeStreamTo(id), src, n, g.uploader)
 		var untrusted *relay.UntrustedAnswer
 		switch {
 		case uerr == nil:
@@ -81,7 +82,7 @@ func (g *Group) Upload(ctx context.Context, id, path string, body io.Reader, n i
 	if berr != nil {
 		return 0, nil, fmt.Errorf("%w: %w", ErrNotDirect, berr)
 	}
-	return g.uploadTo(ctx, bridgeBase, id, path, src, n, hc)
+	return g.uploadTo(ctx, bridgeBase, id, path, g.recipients.AgeStreamTo(id), src, n, hc)
 }
 
 // measured is a reader that counts what was read of it.
@@ -96,15 +97,20 @@ func (m *measured) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// uploadTo makes one upload call to target at base.
-func (g *Group) uploadTo(ctx context.Context, base, target, path string, body io.Reader, n int64, hc *http.Client) (int, []byte, error) {
-	key := make([]byte, 32)
-	_, _ = rand.Read(key)
-	aead, err := streamAEAD(key)
-	if err != nil {
-		return 0, nil, err
+// uploadTo makes one upload call to target at base, as an age file to the
+// recipient to, or in pieces if to is nil.
+func (g *Group) uploadTo(ctx context.Context, base, target, path string, to age.Recipient, body io.Reader, n int64, hc *http.Client) (int, []byte, error) {
+	h := streamHead{Length: n, Format: formatAge}
+	var aead cipher.AEAD
+	if to == nil {
+		h = streamHead{Length: n, Key: make([]byte, 32)}
+		_, _ = rand.Read(h.Key)
+		var err error
+		if aead, err = streamAEAD(h.Key); err != nil {
+			return 0, nil, err
+		}
 	}
-	head, _ := json.Marshal(streamHead{Length: n, Key: key})
+	head, _ := json.Marshal(h)
 	id, err := requestID()
 	if err != nil {
 		return 0, nil, err
@@ -123,7 +129,11 @@ func (g *Group) uploadTo(ctx context.Context, base, target, path string, body io
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		sent = g.sendUpload(pw, aead, body, n, id, sealed)
+		if to != nil {
+			sent = g.sendAgeUpload(pw, to, body, n, id, sealed)
+		} else {
+			sent = g.sendUpload(pw, aead, body, n, id, sealed)
+		}
 		_ = pw.CloseWithError(sent)
 	}()
 	settle := func() error {
@@ -217,6 +227,32 @@ func (g *Group) sendUpload(w io.Writer, aead cipher.AEAD, body io.Reader, n int6
 	return writePiece(w, pieceEnd, aead.Seal(nil, pieceNonce(count), end, []byte{pieceEnd}))
 }
 
+// sendAgeUpload writes body to w as an age file to the recipient to, n bytes
+// long and followed by the end this instance signs for the call requestID.
+func (g *Group) sendAgeUpload(w io.Writer, to age.Recipient, body io.Reader, n int64, requestID string, sealed []byte) error {
+	aw, err := age.Encrypt(w, to)
+	if err != nil {
+		return err
+	}
+	sum := sha256.New()
+	switch k, err := io.CopyN(io.MultiWriter(aw, sum), body, n); {
+	case err == io.EOF:
+		return fmt.Errorf("%w: it ended after %d of %d bytes: %w", errUploadLength, k, n, err)
+	case err != nil:
+		return err
+	}
+	var one [1]byte
+	switch _, err := io.ReadFull(body, one[:]); {
+	case err == nil:
+		return fmt.Errorf("%w: it runs past its %d bytes", errUploadLength, n)
+	case !errors.Is(err, io.EOF):
+		return err
+	}
+	digest := sum.Sum(nil)
+	signed := relay.SignResult(g.signing, &g.identity, requestID, sealed, relay.ProxyResult{Status: http.StatusOK, Body: endBody(n, digest)})
+	return writeAgeEnd(aw, streamEnd{Length: n, SHA256: hex.EncodeToString(digest), Sig: signed.Sig})
+}
+
 // serveUpload hands an upload that came directly to the app.
 func (g *Group) serveUpload(ctx context.Context, w http.ResponseWriter, r *http.Request, req inbound, call relay.ProxyCall) {
 	caller, refused := g.admitCall(ctx, call)
@@ -246,7 +282,11 @@ func (g *Group) serveUpload(ctx context.Context, w http.ResponseWriter, r *http.
 		g.answer(w, req, http.StatusBadRequest, nil)
 		return
 	}
-	aead, err := streamAEAD(head.Key)
+	var aead cipher.AEAD
+	var err error
+	if head.Format != formatAge {
+		aead, err = streamAEAD(head.Key)
+	}
 	path := strings.TrimPrefix(call.Path, uploadPrefix)
 	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		g.answer(w, req, http.StatusBadRequest, nil)
@@ -263,14 +303,19 @@ func (g *Group) serveUpload(ctx context.Context, w http.ResponseWriter, r *http.
 	defer cancel()
 	defer context.AfterFunc(g.ctx, cancel)()
 	rc := http.NewResponseController(w)
-	upload := &streamReader{
-		body: r.Body, br: bufio.NewReaderSize(r.Body, pieceBytes+1024), cancel: cancel,
-		aead: aead, length: head.Length, sum: sha256.New(),
-		wait: func() { _ = rc.SetReadDeadline(time.Now().Add(streamWriteTimeout)) },
-		verify: func(end, sig []byte) bool {
-			return relay.VerifyResult(g.signing, req.RequestID, caller.ID, req.Sealed,
-				relay.ProxyResult{Status: http.StatusOK, Body: end, Key: caller.Key, Sig: sig})
-		},
+	br := bufio.NewReaderSize(r.Body, pieceBytes+1024)
+	wait := func() { _ = rc.SetReadDeadline(time.Now().Add(streamWriteTimeout)) }
+	verify := func(end, sig []byte) bool {
+		return relay.VerifyResult(g.signing, req.RequestID, caller.ID, req.Sealed,
+			relay.ProxyResult{Status: http.StatusOK, Body: end, Key: caller.Key, Sig: sig})
+	}
+	var upload io.ReadCloser = &streamReader{
+		body: r.Body, br: br, cancel: cancel, aead: aead, length: head.Length, sum: sha256.New(), wait: wait, verify: verify,
+	}
+	if head.Format == formatAge {
+		upload = &ageReader{
+			body: r.Body, src: waiting{br, wait}, cancel: cancel, own: g.identity.Age(), length: head.Length, sum: sha256.New(), verify: verify,
+		}
 	}
 	hreq, err := http.NewRequestWithContext(context.WithValue(ctx, callerKey{}, caller), http.MethodPost, path, upload)
 	if err != nil {
