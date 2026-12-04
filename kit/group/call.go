@@ -155,8 +155,8 @@ func (g *Group) callOnce(ctx context.Context, id, method, path string, body []by
 	return status, out, err
 }
 
-// routesTo is every direct address of id, the announced one first, and
-// whether the relay reaches it.
+// routesTo is every direct address of id, the announced one first and the one
+// on Yggdrasil last, and whether the relay reaches it.
 func (g *Group) routesTo(id string) ([]string, bool) {
 	var urls []string
 	if g.lan != nil {
@@ -178,7 +178,11 @@ func (g *Group) routesTo(id string) ([]string, bool) {
 	if a := g.addrs[id]; a != nil && a.url != "" && (len(urls) == 0 || urls[0] != a.url) {
 		urls = append(urls, a.url)
 	}
+	wide := g.wide[id]
 	g.mu.Unlock()
+	if wide != "" && g.linked() {
+		urls = append(urls, wide)
+	}
 	return urls, relayed
 }
 
@@ -208,6 +212,14 @@ func (g *Group) noteAnswer(id string, status int, body []byte, now time.Time) {
 		delete(g.awaiting, id)
 	}
 	if status >= 200 && status < 300 {
+		if !g.heard[id] && g.wide[id] == "" && g.linked() {
+			// A member that serves this one now tells its Yggdrasil address.
+			delete(g.wideAsked, id)
+			select {
+			case g.kick <- struct{}{}:
+			default:
+			}
+		}
 		g.heard[id] = true
 	}
 	if status == http.StatusForbidden && bytes.Contains(body, []byte(`"`+ClosedUntilNewPhrase+`"`)) {
@@ -255,6 +267,13 @@ func (g *Group) noteAddress(id, url string) {
 // or deployment leaves what is known.
 func (g *Group) confirm(id, url, name, deployment string, now time.Time) {
 	if id == g.self {
+		return
+	}
+	if isWide(url) {
+		// The address on Yggdrasil stays beside the one on the network.
+		g.mu.Lock()
+		delete(g.failed, url)
+		g.mu.Unlock()
 		return
 	}
 	// Only an address the group would dial when it is named is kept for the

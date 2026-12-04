@@ -769,6 +769,10 @@ func (g *Group) internal(caller Caller, call relay.ProxyCall) (int, []byte) {
 	instance := caller.Kind == member.KindInstance && !g.vouchedOnly
 	switch {
 	case call.Path == helloPath:
+		var in probeIntro
+		if caller.Kind == member.KindInstance && json.Unmarshal(call.Body, &in) == nil {
+			g.noteWide(caller.ID, in.Ygg)
+		}
 		return http.StatusOK, g.hello()
 	case call.Path == decisionPath && call.Method == http.MethodPost && instance:
 		var d decision

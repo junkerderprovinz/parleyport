@@ -62,6 +62,12 @@ func yggProofMessage(key string, node, challenge []byte) []byte {
 	return b.Bytes()
 }
 
+// yggHeader marks the answer of a relay with Yggdrasil nodes to a plain GET
+// of yggPath. A client asks that way before it opens the socket, since a
+// relay that takes every path as its socket would count the socket against
+// the client's address.
+const yggHeader = "Parleyport-Yggdrasil"
+
 // yggHub is the node of one group and the links it runs.
 type yggHub struct {
 	node  *ygg.Node
@@ -133,9 +139,29 @@ func (s *Server) leaveHub(key string) {
 	})
 }
 
+// Close stops the Yggdrasil node of every group and ends their links. The
+// socket and the bridges end with the HTTP server.
+func (s *Server) Close() {
+	s.ygg.mu.Lock()
+	hubs := s.ygg.hubs
+	s.ygg.hubs = map[string]*yggHub{}
+	s.ygg.mu.Unlock()
+	for _, h := range hubs {
+		if h.idle != nil {
+			h.idle.Stop()
+		}
+		_ = h.node.Close()
+	}
+}
+
 // ServeYggdrasil is the endpoint for links to the relay's Yggdrasil nodes, to
 // be mounted at /relay/ygg beside the socket.
 func (s *Server) ServeYggdrasil(w http.ResponseWriter, r *http.Request) {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		w.Header().Set(yggHeader, "1")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	var trusted []netip.Prefix
 	if s.TrustedProxies != nil {
 		trusted = s.TrustedProxies()
@@ -245,6 +271,25 @@ func (c *meteredConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// askYggdrasil reports ErrNoYggdrasil unless the relay at target answers a
+// plain GET as one with Yggdrasil nodes.
+func askYggdrasil(ctx context.Context, target string) error {
+	u := "http" + strings.TrimPrefix(target, "ws")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("relay: ask for Yggdrasil nodes: %w", err)
+	}
+	_ = resp.Body.Close()
+	if resp.Header.Get(yggHeader) == "" {
+		return ErrNoYggdrasil
+	}
+	return nil
+}
+
 // yggURL is the link endpoint beside the socket at connect.
 func yggURL(connect string) string {
 	return strings.TrimSuffix(connect, "/connect") + "/ygg"
@@ -258,11 +303,12 @@ var ErrNoYggdrasil = errors.New("relay: the relay runs no Yggdrasil nodes")
 // group. It returns the connection to hand the node, with the relay node's
 // key, or ErrNoYggdrasil from a relay too old for links.
 func (c *Client) Yggdrasil(ctx context.Context, key ed25519.PrivateKey) (net.Conn, ed25519.PublicKey, error) {
-	conn, resp, err := websocket.Dial(ctx, yggURL(c.url), nil)
+	target := yggURL(c.url)
+	if err := askYggdrasil(ctx, target); err != nil {
+		return nil, nil, err
+	}
+	conn, _, err := Dial(ctx, target, nil)
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusNotFound {
-			return nil, nil, ErrNoYggdrasil
-		}
 		return nil, nil, fmt.Errorf("relay: open a Yggdrasil link: %w", err)
 	}
 	fail := func(err error) (net.Conn, ed25519.PublicKey, error) {
@@ -275,7 +321,11 @@ func (c *Client) Yggdrasil(ctx context.Context, key ed25519.PrivateKey) (net.Con
 		return fail(err)
 	}
 	if typ != websocket.MessageBinary || len(challenge) != challengeSize {
-		return fail(errors.New("the relay sent no challenge"))
+		// A relay that takes every path as its socket greets with its own
+		// challenge, and a hello it cannot read would count against this
+		// address.
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		return nil, nil, ErrNoYggdrasil
 	}
 	pub := key.Public().(ed25519.PublicKey)
 	hello, _ := json.Marshal(YggHello{Key: c.key, Node: pub, Sig: ed25519.Sign(key, yggProofMessage(c.key, pub, challenge))})

@@ -70,35 +70,51 @@ func (g *Group) tick(now time.Time) {
 // greet calls every instance in reach that has not served a call from this
 // one yet. It learns where an instance that serves this one takes direct
 // calls. A group for the vouched alone, or closed to newcomers, greets
-// nobody, since the greeting would tell a stranger who it is.
+// nobody it does not know, since the greeting would tell a stranger who it
+// is. An approved member is greeted again while its Yggdrasil address is
+// missing and this instance has a link to use it.
 func (g *Group) greet(ctx context.Context, now time.Time) {
 	g.mu.Lock()
 	closed := g.vouchedOnly || !g.closedSince.IsZero()
 	g.mu.Unlock()
-	if closed {
-		return
-	}
+	wide := g.linked()
 	var due []string
 	view := g.look(now)
 	g.mu.Lock()
 	for id, m := range view {
-		if m.Kind != member.KindInstance || !m.Online() || g.heard[id] || now.Sub(g.greeted[id]) < greetEvery {
+		if m.Kind != member.KindInstance || !m.Online() {
+			continue
+		}
+		stranger := !closed && !g.heard[id] && now.Sub(g.greeted[id]) >= greetEvery
+		wideless := wide && m.State == StateApproved && g.wide[id] == "" && now.Sub(g.wideAsked[id]) >= greetEvery
+		if !stranger && !wideless {
 			continue
 		}
 		g.greeted[id] = now
+		if wideless {
+			g.wideAsked[id] = now
+		}
 		due = append(due, id)
 	}
 	g.mu.Unlock()
+	var intro []byte
+	if wide {
+		intro, _ = json.Marshal(probeIntro{Ygg: g.wideURL()})
+	}
 	var wg sync.WaitGroup
 	for _, id := range due {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
 			defer cancel()
-			status, body, err := g.Call(ctx, id, http.MethodGet, helloPath, nil)
+			status, body, err := g.Call(ctx, id, http.MethodGet, helloPath, intro)
 			var h hello
-			if err == nil && status == http.StatusOK && json.Unmarshal(body, &h) == nil && h.ID == id && !g.confirmedDirect(id, now) {
+			if err != nil || status != http.StatusOK || json.Unmarshal(body, &h) != nil || h.ID != id {
+				return
+			}
+			if !g.confirmedDirect(id, now) {
 				g.noteAddress(id, h.URL)
 			}
+			g.noteWide(id, h.Ygg)
 		})
 	}
 	wg.Wait()
@@ -177,7 +193,7 @@ func (g *Group) maybeSweep(now time.Time) {
 	if !needed && g.client != nil {
 		for _, s := range g.client.Siblings() {
 			if !s.Client {
-				if urls, _ := g.routesTo(s.InstanceID); len(urls) == 0 {
+				if urls, _ := g.routesTo(s.InstanceID); !slices.ContainsFunc(urls, func(u string) bool { return !isWide(u) }) {
 					needed = true
 				}
 			}

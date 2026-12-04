@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,6 +124,31 @@ func TestALinkToTheRelaysNodeNeedsAMemberOnItsKey(t *testing.T) {
 	}
 }
 
+func TestARelayWithoutNodesIsToldApartWithoutAFailedHandshake(t *testing.T) {
+	s := New()
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	alpha := startClient(t, addr, bridgeKey, alphaID, nil)
+	waitFor(t, "alpha on the relay", alpha.Connected)
+	_, key := yggNode(t)
+	for range 8 {
+		ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+		_, _, err := alpha.Yggdrasil(ctx, key)
+		cancel()
+		if !errors.Is(err, ErrNoYggdrasil) {
+			t.Fatalf("a link to a relay without nodes: %v, want ErrNoYggdrasil", err)
+		}
+	}
+	// The relay counts a failure once its side of the socket notices the close.
+	time.Sleep(500 * time.Millisecond)
+	s.limiter.mu.Lock()
+	defer s.limiter.mu.Unlock()
+	if a := s.limiter.addrs["127.0.0.1"]; a != nil && a.fails > 0 {
+		t.Fatalf("asking for a link counted %d failed handshakes against the address", a.fails)
+	}
+}
+
 func TestTheRelaysNodeGoesOnceItsLastLinkEnds(t *testing.T) {
 	s := New()
 	s.yggIdle = 100 * time.Millisecond
@@ -135,6 +163,24 @@ func TestTheRelaysNodeGoesOnceItsLastLinkEnds(t *testing.T) {
 	waitFor(t, "a node for the key", func() bool { return s.yggHubs() == 1 })
 	_ = conn.Close()
 	waitFor(t, "the node gone", func() bool { return s.yggHubs() == 0 })
+}
+
+func TestCloseStopsEveryNode(t *testing.T) {
+	s := New()
+	alpha, _ := twoMembers(t, yggRelayOn(t, s))
+	_, key := yggNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+	defer cancel()
+	conn, _, err := alpha.Yggdrasil(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitFor(t, "a node for the key", func() bool { return s.yggHubs() == 1 })
+	s.Close()
+	if n := s.yggHubs(); n != 0 {
+		t.Fatalf("%d nodes outlived Close", n)
+	}
 }
 
 func TestALinkEndsAtTheDailyLimitOfItsKey(t *testing.T) {

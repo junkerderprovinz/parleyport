@@ -799,6 +799,8 @@ func (g *Group) callDirect(ctx context.Context, base, target string, call relay.
 // takes direct calls, so the two know each other after one probe.
 type probeIntro struct {
 	URL string `json:"url,omitempty"`
+	// Ygg is where the caller takes calls over Yggdrasil.
+	Ygg string `json:"ygg,omitempty"`
 }
 
 // probe asks whoever answers at base who it is. A member of the group that

@@ -36,6 +36,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"slices"
@@ -49,6 +50,7 @@ import (
 	"github.com/junkerderprovinz/parleyport/kit/lan"
 	"github.com/junkerderprovinz/parleyport/kit/member"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
+	"github.com/junkerderprovinz/parleyport/kit/ygg"
 )
 
 // DirectPath is where an app mounts DirectHandler.
@@ -270,6 +272,8 @@ type Group struct {
 	store       Store
 	lan         *lan.Service
 	client      *relay.Client
+	ygg         *ygg.Node
+	wideSrv     *http.Server
 	onRemoved   func()
 	onRemove    func(id string)
 	onLeave     func(id string)
@@ -306,14 +310,18 @@ type Group struct {
 	// away as one taken out from then on, and that refusal is no removal.
 	left atomic.Bool
 
-	mu       sync.Mutex
-	st       state
-	dirty    bool
-	closed   bool
-	addrs    map[string]*remoteAddr
-	failed   map[string]time.Time
-	awaiting map[string]time.Time
-	offered  map[string]offer
+	mu     sync.Mutex
+	st     state
+	dirty  bool
+	closed bool
+	addrs  map[string]*remoteAddr
+	// wide is where each member takes calls over Yggdrasil.
+	wide map[string]string
+	// wideAsked is when each member was last asked for its Yggdrasil address.
+	wideAsked map[string]time.Time
+	failed    map[string]time.Time
+	awaiting  map[string]time.Time
+	offered   map[string]offer
 	// closedSince is when the group stopped taking newcomers, zero while it
 	// takes them.
 	closedSince time.Time
@@ -410,7 +418,6 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		maxRelay:    min(cmp.Or(cfg.MaxRelayAnswerBytes, maxAnswerBytes), relay.MaxAnswerBytes),
 		replay:      relay.NewReplayGuard(),
 		limits:      newMemberLimits(),
-		hc:          directClient(),
 		slots:       make(chan struct{}, maxDirectCalls),
 		streams:     make(chan struct{}, maxStreams),
 		uploads:     make(chan struct{}, maxStreams),
@@ -421,6 +428,8 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		st:          st,
 		dirty:       moved,
 		addrs:       map[string]*remoteAddr{},
+		wide:        map[string]string{},
+		wideAsked:   map[string]time.Time{},
 		failed:      map[string]time.Time{},
 		awaiting:    map[string]time.Time{},
 		offered:     map[string]offer{},
@@ -433,6 +442,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		cancel:      cancel,
 	}
 	g.recipients = relay.NewRecipients(st.Recipients, g.keepRecipient)
+	g.hc = directClient(g.dialDirect)
 	// A stream takes as long as it takes; its context bounds it.
 	g.streamer = &http.Client{Transport: g.hc.Transport, CheckRedirect: g.hc.CheckRedirect}
 	// An upload waits for the app to want its body before it sends it.
@@ -453,6 +463,12 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if cfg.Relay == RelayOwn && g.client != nil {
+		// Without the node the group still has the network and the relay.
+		if err := g.startYggdrasil(cfg.Identity.Yggdrasil(string(cfg.Domain))); err != nil {
+			log.Printf("group: no Yggdrasil node: %v", err)
+		}
 	}
 	if g.onChange != nil {
 		listed := g.digest()
@@ -509,14 +525,14 @@ func (g *Group) keepRecipient(string, string) {
 // certificates, so there is nothing to verify against: calls and answers are
 // sealed and signed with member keys, and the channel
 // relies on TLS for neither secrecy nor authenticity.
-func directClient() *http.Client {
+func directClient(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Client {
 	return &http.Client{
 		Timeout: callTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 		Transport: &http.Transport{
-			DialContext:         (&net.Dialer{Timeout: directDialTimeout}).DialContext,
+			DialContext:         dial,
 			TLSHandshakeTimeout: directDialTimeout,
 			TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // G402: see the comment above
 		},
@@ -534,6 +550,7 @@ func (g *Group) Close() error {
 		g.mu.Unlock()
 		g.passing.Wait()
 		g.cancel()
+		g.stopYggdrasil()
 		if g.client != nil {
 			_ = g.client.Close()
 		}
@@ -890,11 +907,13 @@ type hello struct {
 	Deployment string `json:"deployment,omitempty"`
 	URL        string `json:"url,omitempty"`
 	Address    string `json:"address,omitempty"`
+	// Ygg is where the member takes calls over Yggdrasil.
+	Ygg string `json:"ygg,omitempty"`
 }
 
 func (g *Group) hello() []byte {
 	info := g.selfInfo()
-	b, _ := json.Marshal(hello{ID: g.self, Name: info.Name, Deployment: info.Deployment, URL: cmp.Or(info.WideURL, g.directURL()), Address: info.Address})
+	b, _ := json.Marshal(hello{ID: g.self, Name: info.Name, Deployment: info.Deployment, URL: cmp.Or(info.WideURL, g.directURL()), Address: info.Address, Ygg: g.wideURL()})
 	return b
 }
 
