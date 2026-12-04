@@ -46,8 +46,8 @@ var known = []struct {
 		License:    "BSD-3-Clause",
 		LicenseURL: "https://github.com/FiloSottile/age/blob/main/LICENSE",
 		Hint: map[string]string{
-			"en": "Encrypts calls, streams and uploads between your devices.",
-			"de": "Verschlüsselt Anfragen, Datenströme und Uploads zwischen deinen Geräten.",
+			"en": "Seals calls and stored logins for the device they are meant for, with post-quantum keys.",
+			"de": "Versiegelt Aufrufe und gespeicherte Zugänge für das Gerät, für das sie bestimmt sind, mit post-quanten-sicheren Schlüsseln.",
 		},
 	}},
 }
