@@ -1,0 +1,69 @@
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import type { FileStat, FileStore } from '../sync/store';
+
+// A plain folder as a vault. Hidden entries stay out, as they do in Obsidian,
+// and a removed file goes to .trash like Obsidian's local trash.
+
+export class FsStore implements FileStore {
+  private readonly root: string;
+
+  constructor(root: string) {
+    this.root = resolve(root);
+  }
+
+  private full(path: string): string {
+    const full = resolve(this.root, path);
+    if (!full.startsWith(this.root + sep)) throw new Error(`${path} is outside the folder`);
+    return full;
+  }
+
+  async list(): Promise<FileStat[]> {
+    const out: FileStat[] = [];
+    const walk = async (dir: string) => {
+      for (const d of await readdir(dir, { withFileTypes: true })) {
+        if (d.name.startsWith('.')) continue;
+        const full = join(dir, d.name);
+        if (d.isDirectory()) await walk(full);
+        else if (d.isFile()) {
+          const s = await stat(full);
+          out.push({ path: relative(this.root, full).split(sep).join('/'), size: s.size, mtime: Math.floor(s.mtimeMs) });
+        }
+      }
+    };
+    await walk(this.root);
+    return out;
+  }
+
+  async read(path: string): Promise<Uint8Array> {
+    return new Uint8Array(await readFile(this.full(path)));
+  }
+
+  async write(path: string, data: Uint8Array): Promise<void> {
+    const full = this.full(path);
+    await mkdir(dirname(full), { recursive: true });
+    const temp = join(dirname(full), `.${Date.now()}.part`);
+    await writeFile(temp, data);
+    await rename(temp, full);
+  }
+
+  async remove(path: string): Promise<void> {
+    const to = join(this.root, '.trash', path);
+    await mkdir(dirname(to), { recursive: true });
+    await rename(this.full(path), to);
+  }
+
+  async rename(from: string, to: string): Promise<void> {
+    const target = this.full(to);
+    await mkdir(dirname(target), { recursive: true });
+    await rename(this.full(from), target);
+  }
+
+  async exists(path: string): Promise<boolean> {
+    try {
+      return (await stat(this.full(path))).isFile();
+    } catch {
+      return false;
+    }
+  }
+}

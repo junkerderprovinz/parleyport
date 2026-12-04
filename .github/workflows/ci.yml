@@ -91,6 +91,32 @@ jobs:
           cat /tmp/parleyport.log
           exit 1
 
+  # The relay and protocol tests build cmd/parleyport and notes/interop, so Go comes along.
+  notes:
+    name: notes · tsc · vitest · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: notes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: notes/package-lock.json
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
   lint:
     name: golangci-lint
     runs-on: ubuntu-latest

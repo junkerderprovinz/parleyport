@@ -1,0 +1,387 @@
+import { fromUtf8, randomBytes, toHex, utf8 } from './bytes';
+import { sha256 } from './crypto';
+import type { Answer } from './relay';
+import type { FileStat, FileStore } from './store';
+import { type Versions, bump, compare, merge, total } from './versions';
+
+// Every device keeps, per file, the hash of its content and a version vector,
+// and pulls from the others what they changed since it last asked. Nothing is
+// ever pushed: a peer can offer a version, but only the device itself decides
+// to take it. Two versions neither of which saw the other are a conflict, and
+// both survive: the one every device picks the same way stays in place, the
+// other lands next to it as a copy.
+
+export interface Entry {
+  /** SHA-256 of the content in hex, null for a deleted file. */
+  hash: string | null;
+  size: number;
+  /** When this version was made, in milliseconds. */
+  mtime: number;
+  versions: Versions;
+  /** This device's sequence number for the last change to the entry. */
+  seq: number;
+  /** The name of the device that made this version. */
+  by: string;
+  /** On a deleted entry: where the file went, so a peer can move its copy. */
+  renamedTo?: string;
+}
+
+export interface SyncState {
+  /** Made with the state. A device that loses its state counts afresh under a new one. */
+  replica: string;
+  seq: number;
+  entries: Record<string, Entry>;
+  /** What this device last saw of each file on disk, to skip hashing it again. */
+  seen: Record<string, { size: number; mtime: number }>;
+  peers: Record<string, { replica: string; seq: number; name: string }>;
+}
+
+export interface Peer {
+  id: string;
+  name: string;
+}
+
+export interface Transport {
+  peers(): Peer[];
+  call(target: string, method: string, path: string, body?: Uint8Array): Promise<Answer>;
+}
+
+export interface Conflict {
+  path: string;
+  copy: string;
+  kept: string;
+  moved: string;
+}
+
+export interface IncomingCall {
+  from: string;
+  method: string;
+  path: string;
+  body: Uint8Array;
+}
+
+export interface EngineOptions {
+  id: string;
+  name: string;
+  store: FileStore;
+  transport: Transport;
+  state?: SyncState;
+  chunkBytes?: number;
+  maxFileBytes?: number;
+  onConflict?: (c: Conflict) => void;
+  onPoke?: (from: string) => void;
+  /** Fires after every change to the state, for the host to save it. */
+  onState?: (state: SyncState) => void;
+  log?: (line: string) => void;
+}
+
+interface Changes {
+  replica: string;
+  seq: number;
+  name: string;
+  more: boolean;
+  entries: [string, Entry][];
+}
+
+const pageSize = 500;
+
+export function newState(): SyncState {
+  return { replica: toHex(randomBytes(8)), seq: 0, entries: {}, seen: {}, peers: {} };
+}
+
+export function hashOf(data: Uint8Array): string {
+  return toHex(sha256(data));
+}
+
+/** Where the version that loses a conflict goes, the same name on every device. */
+export function conflictPath(path: string, loser: Entry): string {
+  const slash = path.lastIndexOf('/');
+  const dot = path.lastIndexOf('.');
+  const ext = dot > slash + 1 ? path.slice(dot) : '';
+  const by = loser.by.replace(/[\\/:*?"<>|#^[\]]/g, '-').trim() || 'device';
+  return `${path.slice(0, path.length - ext.length)} (conflict ${by} ${(loser.hash ?? '').slice(0, 6)})${ext}`;
+}
+
+const json = (v: unknown): Answer => ({ status: 200, body: utf8(JSON.stringify(v)) });
+
+export class SyncEngine {
+  readonly state: SyncState;
+  private readonly opts: EngineOptions;
+  private readonly chunkBytes: number;
+  private readonly maxFileBytes: number;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(opts: EngineOptions) {
+    this.opts = opts;
+    this.state = opts.state ?? newState();
+    this.chunkBytes = opts.chunkBytes ?? 4 << 20;
+    this.maxFileBytes = opts.maxFileBytes ?? 100 << 20;
+  }
+
+  /** Runs fn after everything queued before it, so no two changes interleave. */
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private log(line: string): void {
+    this.opts.log?.(line);
+  }
+
+  private changed(): void {
+    this.opts.onState?.(this.state);
+  }
+
+  /** Records every edit, new file and deletion made while the engine was not watching. */
+  scan(): Promise<void> {
+    return this.locked(async () => {
+      const files = await this.opts.store.list();
+      const present = new Set<string>();
+      for (const f of files) {
+        present.add(f.path);
+        await this.refresh(f.path, f);
+      }
+      for (const [path, e] of Object.entries(this.state.entries)) {
+        if (e.hash !== null && !present.has(path)) this.recordDeleted(path);
+      }
+    });
+  }
+
+  localChanged(path: string): Promise<void> {
+    return this.locked(() => this.refresh(path));
+  }
+
+  localDeleted(path: string): Promise<void> {
+    return this.locked(() => this.refresh(path));
+  }
+
+  localRenamed(from: string, to: string): Promise<void> {
+    return this.locked(async () => {
+      await this.refresh(to);
+      if (!(await this.opts.store.exists(from))) this.recordDeleted(from, to);
+    });
+  }
+
+  /** Brings what this device knows of path up to the file on disk. */
+  private async refresh(path: string, stat?: FileStat): Promise<void> {
+    const entry = this.state.entries[path];
+    const seen = this.state.seen[path];
+    if (!stat && !(await this.opts.store.exists(path))) {
+      if (entry && entry.hash !== null) this.recordDeleted(path);
+      return;
+    }
+    if (stat && entry?.hash != null && seen && seen.size === stat.size && seen.mtime === stat.mtime) return;
+    const data = await this.opts.store.read(path);
+    this.recordContent(path, data, stat);
+  }
+
+  private recordContent(path: string, data: Uint8Array, stat?: FileStat): void {
+    const hash = hashOf(data);
+    if (stat) this.state.seen[path] = { size: stat.size, mtime: stat.mtime };
+    const old = this.state.entries[path];
+    if (old?.hash === hash) return;
+    this.state.entries[path] = {
+      hash,
+      size: data.length,
+      mtime: Date.now(),
+      versions: bump(old?.versions ?? {}, this.state.replica),
+      seq: ++this.state.seq,
+      by: this.opts.name,
+    };
+    this.changed();
+  }
+
+  private recordDeleted(path: string, renamedTo?: string): void {
+    const old = this.state.entries[path];
+    delete this.state.seen[path];
+    if (!old || old.hash === null) return;
+    this.state.entries[path] = {
+      hash: null,
+      size: 0,
+      mtime: Date.now(),
+      versions: bump(old.versions, this.state.replica),
+      seq: ++this.state.seq,
+      by: this.opts.name,
+      ...(renamedTo ? { renamedTo } : {}),
+    };
+    this.changed();
+  }
+
+  private adopt(path: string, e: Entry, versions = e.versions): void {
+    const { renamedTo, ...rest } = e;
+    this.state.entries[path] = { ...rest, versions, seq: ++this.state.seq, ...(renamedTo && e.hash === null ? { renamedTo } : {}) };
+    delete this.state.seen[path];
+    this.changed();
+  }
+
+  /** Answers a peer's call. Every call only reads; nothing a peer sends changes this device. */
+  async serve(call: IncomingCall): Promise<Answer> {
+    const url = new URL(call.path, 'sync://peer');
+    const q = url.searchParams;
+    if (call.method === 'GET' && url.pathname === '/sync/changes') {
+      const since = q.get('replica') === this.state.replica ? Number(q.get('since') ?? 0) : 0;
+      const newer = Object.entries(this.state.entries)
+        .filter(([, e]) => e.seq > since)
+        .sort((x, y) => x[1].seq - y[1].seq);
+      const page = newer.slice(0, pageSize);
+      const more = newer.length > pageSize;
+      const changes: Changes = { replica: this.state.replica, seq: more ? page[page.length - 1]![1].seq : this.state.seq, name: this.opts.name, more, entries: page };
+      return json(changes);
+    }
+    if (call.method === 'GET' && url.pathname === '/sync/file') {
+      const path = q.get('path') ?? '';
+      const e = this.state.entries[path];
+      if (!e || e.hash === null || e.hash !== q.get('hash')) return { status: 409, body: new Uint8Array() };
+      const data = await this.opts.store.read(path);
+      const offset = Number(q.get('offset') ?? 0);
+      return { status: 200, body: data.subarray(offset, offset + Number(q.get('length') ?? data.length)) };
+    }
+    if (call.method === 'POST' && url.pathname === '/sync/poke') {
+      this.opts.onPoke?.(call.from);
+      return { status: 204, body: new Uint8Array() };
+    }
+    return { status: 404, body: new Uint8Array() };
+  }
+
+  /** Tells every peer this device has something new, so they pull without waiting. */
+  async pokeAll(): Promise<void> {
+    await Promise.allSettled(this.opts.transport.peers().map((p) => this.opts.transport.call(p.id, 'POST', '/sync/poke')));
+  }
+
+  async syncAll(): Promise<void> {
+    for (const p of this.opts.transport.peers()) {
+      try {
+        await this.pullFrom(p.id);
+      } catch (e) {
+        this.log(`pulling from ${p.name} failed: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  pullFrom(peer: string): Promise<void> {
+    return this.locked(async () => {
+      for (;;) {
+        const known = this.state.peers[peer];
+        const q = new URLSearchParams({ since: String(known?.seq ?? 0), replica: known?.replica ?? '' });
+        const res = await this.opts.transport.call(peer, 'GET', `/sync/changes?${q}`);
+        if (res.status !== 200) throw new Error(`changes answered ${res.status}`);
+        const changes = JSON.parse(fromUtf8(res.body)) as Changes;
+        await this.apply(peer, changes.entries);
+        this.state.peers[peer] = { replica: changes.replica, seq: changes.seq, name: changes.name };
+        this.changed();
+        if (!changes.more) return;
+      }
+    });
+  }
+
+  private async apply(peer: string, entries: [string, Entry][]): Promise<void> {
+    const remote = new Map(entries);
+    const done = new Set<string>();
+    for (const [from, r] of entries) {
+      if (r.hash === null && r.renamedTo && (await this.applyRename(from, r, remote.get(r.renamedTo)))) {
+        done.add(from).add(r.renamedTo);
+      }
+    }
+    for (const [path, r] of entries) {
+      if (done.has(path)) continue;
+      try {
+        await this.applyOne(peer, path, r);
+      } catch (e) {
+        this.log(`${path}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  /** Moves the local file when a peer renamed it and nothing here changed it since. */
+  private async applyRename(from: string, gone: Entry, moved: Entry | undefined): Promise<boolean> {
+    const to = gone.renamedTo!;
+    if (!moved || moved.hash === null) return false;
+    await this.refresh(from);
+    await this.refresh(to);
+    const local = this.state.entries[from];
+    const there = this.state.entries[to];
+    if (!local || local.hash !== moved.hash || compare(gone.versions, local.versions) !== 'after') return false;
+    if (there && there.hash !== null) return false;
+    await this.opts.store.rename(from, to);
+    this.adopt(from, gone);
+    this.adopt(to, moved, merge(moved.versions, there?.versions ?? {}));
+    return true;
+  }
+
+  private async applyOne(peer: string, path: string, r: Entry): Promise<void> {
+    const { store } = this.opts;
+    await this.refresh(path);
+    const l = this.state.entries[path];
+    if (!l) {
+      if (r.hash !== null) await store.write(path, await this.fetch(peer, path, r));
+      this.adopt(path, r);
+      return;
+    }
+    const order = compare(r.versions, l.versions);
+    if (order === 'equal' || order === 'before') return;
+    if (order === 'after') {
+      if (r.hash === null) {
+        if (await store.exists(path)) await store.remove(path);
+      } else if (r.hash !== l.hash) {
+        await store.write(path, await this.fetch(peer, path, r));
+      }
+      this.adopt(path, r);
+      return;
+    }
+    const versions = merge(l.versions, r.versions);
+    if (r.hash === l.hash) {
+      this.adopt(path, l, versions);
+      return;
+    }
+    // An edit beats a deletion, whichever side made it.
+    if (r.hash === null) {
+      this.adopt(path, l, versions);
+      return;
+    }
+    if (l.hash === null) {
+      await store.write(path, await this.fetch(peer, path, r));
+      this.adopt(path, r, versions);
+      return;
+    }
+    await this.conflict(peer, path, l, r, versions);
+  }
+
+  private async conflict(peer: string, path: string, l: Entry, r: Entry, versions: Versions): Promise<void> {
+    const { store } = this.opts;
+    // Every device has to keep the same version in place, or each would make a copy of the other's.
+    const remoteWins = total(r.versions) !== total(l.versions) ? total(r.versions) > total(l.versions) : r.hash! < l.hash!;
+    const [winner, loser] = remoteWins ? [r, l] : [l, r];
+    const copy = conflictPath(path, loser);
+    const remoteData = await this.fetch(peer, path, r);
+    if (remoteWins) {
+      const localData = await store.read(path);
+      await store.write(copy, localData);
+      await store.write(path, remoteData);
+    } else {
+      await store.write(copy, remoteData);
+    }
+    this.adopt(path, winner, versions);
+    await this.refresh(copy);
+    this.log(`conflict in ${path}: kept ${winner.by}'s version, ${loser.by}'s is in ${copy}`);
+    this.opts.onConflict?.({ path, copy, kept: winner.by, moved: loser.by });
+  }
+
+  private async fetch(peer: string, path: string, r: Entry): Promise<Uint8Array> {
+    if (r.size > this.maxFileBytes) throw new Error(`skipped, ${r.size} bytes is more than the limit`);
+    const data = new Uint8Array(r.size);
+    let offset = 0;
+    do {
+      const q = new URLSearchParams({ path, hash: r.hash!, offset: String(offset), length: String(this.chunkBytes) });
+      const res = await this.opts.transport.call(peer, 'GET', `/sync/file?${q}`);
+      if (res.status === 409) throw new Error('changed on the other device meanwhile, it comes with the next pull');
+      if (res.status !== 200) throw new Error(`file answered ${res.status}`);
+      if (offset + res.body.length > r.size) throw new Error('the file came larger than announced');
+      data.set(res.body, offset);
+      offset += res.body.length;
+      if (res.body.length === 0) break;
+    } while (offset < r.size);
+    if (hashOf(data) !== r.hash) throw new Error('the file did not match its hash');
+    return data;
+  }
+}

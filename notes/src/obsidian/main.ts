@@ -1,0 +1,168 @@
+import { Modal, Notice, Platform, Plugin, TFile, debounce } from 'obsidian';
+import { fromBase64, randomBytes, toBase64 } from '../sync/bytes';
+import { SyncPeer } from '../sync/peer';
+import type { Conflict, SyncState } from '../sync/engine';
+import { ConflictModal } from './conflicts';
+import { t } from './i18n';
+import { SettingsTab } from './settings';
+import { VaultStore } from './store';
+
+export interface Settings {
+  name: string;
+  relayUrl: string;
+  maxMB: number;
+}
+
+interface Data {
+  settings: Settings;
+  seed: string;
+  secret?: string;
+  conflicts: Conflict[];
+}
+
+export default class ParleyPortSync extends Plugin {
+  data!: Data;
+  peer: SyncPeer | null = null;
+  private statusEl: HTMLElement | null = null;
+  private readonly statePath = () => `${this.manifest.dir}/state.json`;
+
+  async onload(): Promise<void> {
+    const saved = (await this.loadData()) as Partial<Data> | null;
+    this.data = {
+      settings: { name: Platform.isMobile ? 'Phone' : 'Desktop', relayUrl: '', maxMB: 100, ...saved?.settings },
+      seed: saved?.seed ?? toBase64(randomBytes(32)),
+      secret: saved?.secret,
+      conflicts: saved?.conflicts ?? [],
+    };
+    await this.saveData(this.data);
+
+    this.addSettingTab(new SettingsTab(this.app, this));
+    this.statusEl = this.addStatusBarItem();
+    this.statusEl.addClass('mod-clickable');
+    this.statusEl.onClickEvent(() => this.openStatus());
+    this.addRibbonIcon('refresh-cw', 'ParleyPort', () => this.openStatus());
+    this.addCommand({ id: 'sync-now', name: t.syncNow, callback: () => this.peer?.sweep() });
+    this.addCommand({ id: 'show-conflicts', name: t.showConflicts, callback: () => this.openConflicts() });
+    this.addCommand({ id: 'show-status', name: t.showStatus, callback: () => this.openStatus() });
+
+    // A phone puts Obsidian to sleep in the background and the relay socket with it.
+    this.registerDomEvent(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'visible') void this.peer?.wake();
+    });
+
+    this.app.workspace.onLayoutReady(async () => {
+      const { vault } = this.app;
+      const watch = (f: { path: string }, fn: (p: SyncPeer) => Promise<void>) => {
+        if (this.peer && f instanceof TFile) void fn(this.peer);
+      };
+      this.registerEvent(vault.on('create', (f) => watch(f, (p) => p.changed(f.path))));
+      this.registerEvent(vault.on('modify', (f) => watch(f, (p) => p.changed(f.path))));
+      this.registerEvent(vault.on('delete', (f) => watch(f, (p) => p.deleted(f.path))));
+      this.registerEvent(vault.on('rename', (f, old) => watch(f, (p) => p.renamed(old, f.path))));
+      await this.connect();
+    });
+  }
+
+  onunload(): void {
+    this.peer?.stop();
+  }
+
+  private saveState = debounce((state: SyncState) => void this.app.vault.adapter.write(this.statePath(), JSON.stringify(state)), 1000, true);
+
+  async connect(): Promise<void> {
+    this.peer?.stop();
+    this.peer = null;
+    if (this.data.secret) {
+      let state: SyncState | undefined;
+      if (await this.app.vault.adapter.exists(this.statePath())) state = JSON.parse(await this.app.vault.adapter.read(this.statePath())) as SyncState;
+      this.peer = await SyncPeer.create({
+        relayUrl: this.data.settings.relayUrl,
+        secret: fromBase64(this.data.secret),
+        seed: fromBase64(this.data.seed),
+        name: this.data.settings.name,
+        deployment: Platform.isMobile ? 'obsidian-mobile' : 'obsidian-desktop',
+        store: new VaultStore(this.app.vault),
+        state,
+        maxFileBytes: this.data.settings.maxMB * (1 << 20),
+        onState: (s) => this.saveState(s),
+        onConflict: (c) => void this.conflict(c),
+        onStatus: () => this.renderStatus(),
+        log: (line) => console.debug(`ParleyPort: ${line}`),
+      });
+      await this.peer.start();
+    }
+    this.renderStatus();
+  }
+
+  async save(): Promise<void> {
+    await this.saveData(this.data);
+  }
+
+  async forgetState(): Promise<void> {
+    if (await this.app.vault.adapter.exists(this.statePath())) await this.app.vault.adapter.remove(this.statePath());
+  }
+
+  private async conflict(c: Conflict): Promise<void> {
+    this.data.conflicts = [...this.data.conflicts.filter((x) => x.copy !== c.copy), c];
+    await this.save();
+    new Notice(t.conflictNotice(c.path, c.copy), 10_000);
+    this.renderStatus();
+  }
+
+  async resolved(copy: string): Promise<void> {
+    this.data.conflicts = this.data.conflicts.filter((c) => c.copy !== copy);
+    await this.save();
+    this.renderStatus();
+  }
+
+  renderStatus(): void {
+    if (!this.statusEl) return;
+    const s = this.peer?.status();
+    let text = !s ? t.statusOff : !s.connected ? t.statusAway : s.peers.length === 0 ? t.statusAlone : t.statusPeers(s.peers.length);
+    if (this.data.conflicts.length) text += t.statusConflicts(this.data.conflicts.length);
+    this.statusEl.setText(text);
+  }
+
+  openConflicts(): void {
+    new ConflictModal(this.app, this).open();
+  }
+
+  openStatus(): void {
+    if (this.data.conflicts.length) return this.openConflicts();
+    new StatusModal(this).open();
+  }
+}
+
+class StatusModal extends Modal {
+  constructor(private readonly plugin: ParleyPortSync) {
+    super(plugin.app);
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    this.setTitle(t.statusTitle);
+    const s = this.plugin.peer?.status();
+    const row = (label: string, value: string) => {
+      const r = contentEl.createDiv({ cls: 'parleyport-row' });
+      r.createSpan({ text: label, cls: 'parleyport-label' });
+      r.createSpan({ text: value });
+    };
+    row(t.thisDevice, this.plugin.data.settings.name);
+    if (!s) {
+      contentEl.createEl('p', { text: t.statusOff });
+      return;
+    }
+    row(t.relay, s.connected ? t.connected : t.notConnected);
+    row(t.devices, s.peers.length ? s.peers.map((p) => p.name).join(', ') : t.none);
+    row(t.lastSync, s.lastSync ? new Date(s.lastSync).toLocaleTimeString() : t.never);
+    row(t.files, String(s.files));
+    contentEl.createEl('button', { text: t.syncNow, cls: 'mod-cta' }).onclick = () => {
+      this.plugin.peer?.sweep();
+      this.close();
+    };
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}

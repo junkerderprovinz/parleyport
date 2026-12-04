@@ -1,0 +1,46 @@
+.parleyport-row {
+  display: flex;
+  gap: var(--size-4-4);
+  padding: var(--size-4-1) 0;
+}
+
+.parleyport-label {
+  min-width: 10em;
+  color: var(--text-muted);
+}
+
+.parleyport-words {
+  font-family: var(--font-monospace);
+  user-select: text;
+}
+
+.parleyport-conflicts {
+  width: min(1100px, 95vw);
+}
+
+.parleyport-conflict + .parleyport-conflict {
+  border-top: 1px solid var(--background-modifier-border);
+  margin-top: var(--size-4-4);
+}
+
+.parleyport-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--size-4-4);
+}
+
+.parleyport-side-label {
+  font-weight: var(--font-semibold);
+  margin-bottom: var(--size-4-2);
+}
+
+.parleyport-text {
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  user-select: text;
+  background: var(--background-secondary);
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  font-size: var(--font-smaller);
+}

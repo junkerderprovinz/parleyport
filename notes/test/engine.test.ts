@@ -1,0 +1,262 @@
+import { describe, expect, it } from 'vitest';
+import { fromUtf8, utf8 } from '../src/sync/bytes';
+import { SyncEngine } from '../src/sync/engine';
+import { MemoryStore } from '../src/sync/memoryStore';
+import type { Answer } from '../src/sync/relay';
+
+// Engines linked straight to each other: what one serves is what the other's
+// call returns, the way the relay passes it on.
+
+interface Device {
+  engine: SyncEngine;
+  store: MemoryStore;
+  calls: string[];
+  conflicts: string[];
+}
+
+function network() {
+  const devices = new Map<string, Device>();
+  const links = new Map<string, Set<string>>();
+  function add(id: string, opts: { chunkBytes?: number } = {}): Device {
+    const store = new MemoryStore();
+    const calls: string[] = [];
+    const conflicts: string[] = [];
+    const engine = new SyncEngine({
+      id,
+      name: id.toUpperCase(),
+      store,
+      chunkBytes: opts.chunkBytes,
+      transport: {
+        peers: () => [...(links.get(id) ?? [])].map((p) => ({ id: p, name: p.toUpperCase() })),
+        call: async (target, method, path, body): Promise<Answer> => {
+          if (!links.get(id)?.has(target)) throw new Error('not connected');
+          calls.push(path);
+          return devices.get(target)!.engine.serve({ from: id, method, path, body: body ?? new Uint8Array() });
+        },
+      },
+      onConflict: (c) => conflicts.push(c.copy),
+    });
+    const d = { engine, store, calls, conflicts };
+    devices.set(id, d);
+    return d;
+  }
+  function link(a: string, b: string) {
+    for (const [x, y] of [[a, b], [b, a]] as const) {
+      if (!links.has(x)) links.set(x, new Set());
+      links.get(x)!.add(y);
+    }
+  }
+  function unlink(a: string, b: string) {
+    links.get(a)?.delete(b);
+    links.get(b)?.delete(a);
+  }
+  return { add, link, unlink };
+}
+
+async function write(d: Device, path: string, text: string | Uint8Array) {
+  await d.store.write(path, typeof text === 'string' ? utf8(text) : text);
+  await d.engine.localChanged(path);
+}
+
+const text = async (d: Device, path: string) => fromUtf8(await d.store.read(path));
+
+function pair() {
+  const net = network();
+  const a = net.add('a');
+  const b = net.add('b');
+  net.link('a', 'b');
+  return { net, a, b };
+}
+
+describe('sync between two devices', () => {
+  it('brings a new note to the other device', async () => {
+    const { a, b } = pair();
+    await write(a, 'Projekte/Plan.md', '# Plan');
+    await b.engine.pullFrom('a');
+    expect(await text(b, 'Projekte/Plan.md')).toBe('# Plan');
+  });
+
+  it('carries an edit', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'eins');
+    await b.engine.pullFrom('a');
+    await write(a, 'n.md', 'zwei');
+    await b.engine.pullFrom('a');
+    expect(await text(b, 'n.md')).toBe('zwei');
+  });
+
+  it('only asks for what changed since the last pull', async () => {
+    const { a, b } = pair();
+    await write(a, 'x.md', 'x');
+    await write(a, 'y.md', 'y');
+    await b.engine.pullFrom('a');
+    b.calls.length = 0;
+    await write(a, 'y.md', 'y2');
+    await b.engine.pullFrom('a');
+    expect(b.calls.filter((c) => c.startsWith('/sync/file')).length).toBe(1);
+  });
+
+  it('deletes a note deleted on the other device', async () => {
+    const { a, b } = pair();
+    await write(a, 'weg.md', 'bald weg');
+    await b.engine.pullFrom('a');
+    await a.store.remove('weg.md');
+    await a.engine.localDeleted('weg.md');
+    await b.engine.pullFrom('a');
+    expect(await b.store.exists('weg.md')).toBe(false);
+  });
+
+  it('renames without fetching the note again', async () => {
+    const { a, b } = pair();
+    await write(a, 'alt.md', 'Inhalt');
+    await b.engine.pullFrom('a');
+    await a.store.rename('alt.md', 'Ordner/neu.md');
+    await a.engine.localRenamed('alt.md', 'Ordner/neu.md');
+    b.calls.length = 0;
+    await b.engine.pullFrom('a');
+    expect(await b.store.exists('alt.md')).toBe(false);
+    expect(await text(b, 'Ordner/neu.md')).toBe('Inhalt');
+    expect(b.calls.some((c) => c.startsWith('/sync/file'))).toBe(false);
+  });
+
+  it('carries an attachment in chunks, byte for byte', async () => {
+    const net = network();
+    const a = net.add('a');
+    const b = net.add('b', { chunkBytes: 1 << 20 });
+    net.link('a', 'b');
+    const image = new Uint8Array(3 * (1 << 20) + 17).map((_, i) => (i * 7) % 256);
+    await write(a, 'Anhänge/Foto.png', image);
+    await b.engine.pullFrom('a');
+    expect(await b.store.read('Anhänge/Foto.png')).toEqual(image);
+    expect(b.calls.filter((c) => c.startsWith('/sync/file')).length).toBe(4);
+  });
+
+  it('finds edits and deletions made while it was not running', async () => {
+    const { a, b } = pair();
+    await write(a, 'offen.md', 'eins');
+    await write(a, 'gelöscht.md', 'zwei');
+    await b.engine.pullFrom('a');
+    await a.store.write('offen.md', utf8('eins, offline geändert'));
+    await a.store.remove('gelöscht.md');
+    await a.store.write('neu.md', utf8('offline angelegt'));
+    await a.engine.scan();
+    await b.engine.pullFrom('a');
+    expect(await text(b, 'offen.md')).toBe('eins, offline geändert');
+    expect(await b.store.exists('gelöscht.md')).toBe(false);
+    expect(await text(b, 'neu.md')).toBe('offline angelegt');
+  });
+
+  it('starts over when the other device lost its state', async () => {
+    const net = network();
+    const a = net.add('a');
+    const b = net.add('b');
+    net.link('a', 'b');
+    for (const n of ['1', '2', '3', '1']) await write(a, 'eins.md', n);
+    await b.engine.pullFrom('a');
+    const a2 = net.add('a');
+    await a2.store.write('eins.md', utf8('1'));
+    await a2.store.write('zwei.md', utf8('2'));
+    await a2.engine.scan();
+    await b.engine.pullFrom('a');
+    expect(await text(b, 'zwei.md')).toBe('2');
+  });
+});
+
+describe('concurrent edits', () => {
+  it('keeps both versions and agrees on which stays in place', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await write(a, 'n.md', 'Fassung von A');
+    await write(b, 'n.md', 'Fassung von B');
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    await a.engine.pullFrom('b');
+    const main = await text(a, 'n.md');
+    expect(await text(b, 'n.md')).toBe(main);
+    expect(a.store.paths()).toEqual(b.store.paths());
+    const copy = a.store.paths().find((p) => p.includes('(conflict'))!;
+    expect(copy).toBeDefined();
+    expect([main, await text(a, copy)].sort()).toEqual(['Fassung von A', 'Fassung von B']);
+    expect(a.conflicts.length + b.conflicts.length).toBeGreaterThan(0);
+  });
+
+  it('converges when both resolve the same conflict at once', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await write(a, 'n.md', 'A');
+    await write(b, 'n.md', 'B');
+    await Promise.all([a.engine.pullFrom('b'), b.engine.pullFrom('a')]);
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    expect(a.store.paths()).toEqual(b.store.paths());
+    expect(a.store.paths().filter((p) => p.includes('(conflict')).length).toBe(1);
+    for (const p of a.store.paths()) expect(await text(a, p)).toBe(await text(b, p));
+  });
+
+  it('keeps an edit that meets a deletion', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await a.store.remove('n.md');
+    await a.engine.localDeleted('n.md');
+    await write(b, 'n.md', 'noch gebraucht');
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    expect(await text(a, 'n.md')).toBe('noch gebraucht');
+    expect(await text(b, 'n.md')).toBe('noch gebraucht');
+  });
+
+  it('keeps an edit that meets a deletion when both pull at once', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await a.store.remove('n.md');
+    await a.engine.localDeleted('n.md');
+    await write(b, 'n.md', 'noch gebraucht');
+    await Promise.all([a.engine.pullFrom('b'), b.engine.pullFrom('a')]);
+    expect(await text(a, 'n.md')).toBe('noch gebraucht');
+    expect(await text(b, 'n.md')).toBe('noch gebraucht');
+  });
+
+  it('never overwrites an edit it has not recorded yet', async () => {
+    const { a, b } = pair();
+    await write(a, 'n.md', 'Basis');
+    await b.engine.pullFrom('a');
+    await write(a, 'n.md', 'von A');
+    await b.store.write('n.md', utf8('von B, noch nicht gemeldet'));
+    await b.engine.pullFrom('a');
+    const all = await Promise.all(b.store.paths().map((p) => text(b, p)));
+    expect(all).toContain('von A');
+    expect(all).toContain('von B, noch nicht gemeldet');
+  });
+});
+
+describe('three devices', () => {
+  it('passes a change on through a device in between', async () => {
+    const net = network();
+    const phone = net.add('phone');
+    const hub = net.add('hub');
+    const pc = net.add('pc');
+    net.link('phone', 'hub');
+    net.link('hub', 'pc');
+    await write(phone, 'Unterwegs.md', 'vom Handy');
+    await hub.engine.pullFrom('phone');
+    await pc.engine.pullFrom('hub');
+    expect(await text(pc, 'Unterwegs.md')).toBe('vom Handy');
+  });
+
+  it('pulls from every peer it can reach', async () => {
+    const net = network();
+    const a = net.add('a');
+    const b = net.add('b');
+    const c = net.add('c');
+    net.link('a', 'b');
+    net.link('a', 'c');
+    await write(b, 'b.md', 'b');
+    await write(c, 'c.md', 'c');
+    await a.engine.syncAll();
+    expect(a.store.paths()).toEqual(['b.md', 'c.md']);
+  });
+});

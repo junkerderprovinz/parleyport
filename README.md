@@ -191,6 +191,8 @@ go get github.com/junkerderprovinz/parleyport@latest
 
 The kit shares ParleyPort's version, so an app imports `github.com/junkerderprovinz/parleyport/kit/...` and requires `github.com/junkerderprovinz/parleyport` at the release it wants. [kit/README.md](kit/README.md) lists the packages, and the [release notes](https://github.com/junkerderprovinz/parleyport/releases) say what each version brought for apps.
 
+The folder `notes` holds note sync for Obsidian on the same protocol: a TypeScript client, the Obsidian plugin and a headless peer that stays online for the others. [notes/README.md](notes/README.md) explains how it works.
+
 A plugin without Go code takes part through the two helpers attached to every release, built for linux/amd64 and arm64. `fortress` joins a fortress, lists the members, reads their status, asks one of them for an action and takes one out. `notify` sends a message to the channels in a file and shows and saves those channels with every secret masked. Check what you download against `helpers-sha256sums.txt`:
 
 ```sh
