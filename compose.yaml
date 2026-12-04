@@ -12,5 +12,14 @@ services:
     restart: unless-stopped
     ports:
       - "8760:8760"
+      - "8760:8760/udp"
     volumes:
       - "./appdata:/var/lib/parleyport"
+    labels:
+      homepage.group: Network
+      homepage.name: ParleyPort
+      homepage.icon: "https://raw.githubusercontent.com/junkerderprovinz/unraid-apps/main/parleyport/icon.png?v=3"
+      homepage.description: "Relay for apps that pair their instances"
+      glance.name: ParleyPort
+      glance.icon: "https://raw.githubusercontent.com/junkerderprovinz/unraid-apps/main/parleyport/icon.png?v=3"
+      glance.description: "Relay for apps that pair their instances"
