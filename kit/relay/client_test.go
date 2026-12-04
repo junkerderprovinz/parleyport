@@ -482,9 +482,11 @@ func TestACallGivenUpWhileItIsSentKeepsTheConnection(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _, _, _ = alpha.Proxy(ctx, bravoID, http.MethodPost, "/api/files", make([]byte, 32<<20)) }()
+	// Sealing 32 MiB takes several seconds under the race detector before the
+	// first byte goes out.
 	select {
 	case <-reading:
-	case <-time.After(wsTimeout):
+	case <-time.After(3 * wsTimeout):
 		t.Fatal("the call never reached the relay")
 	}
 	cancel()
