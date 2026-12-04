@@ -137,7 +137,11 @@ func main() {
 			r.SweepLimiter()
 		}
 	}()
-	mux := newMux(r)
+	ygg, err := onOff(setting("YGGDRASIL", "on"))
+	if err != nil {
+		log.Fatalf("PARLEYPORT_YGGDRASIL: %v", err)
+	}
+	mux := newMux(r, ygg)
 
 	domain := ""
 	if len(domains) > 0 {
@@ -218,9 +222,9 @@ func newRelay(names []string, trusted []netip.Prefix) *relay.Server {
 	return r
 }
 
-// newMux routes the health check, the relay with its bridges and the page at
-// the root. Any other path stays a 404.
-func newMux(relay *relay.Server) *http.ServeMux {
+// newMux routes the health check, the relay with its bridges, its Yggdrasil
+// nodes when ygg is set, and the page at the root. Any other path stays a 404.
+func newMux(relay *relay.Server, ygg bool) *http.ServeMux {
 	mux := http.NewServeMux()
 	// Same shape as the app's GET /api/health, so one health check fits both.
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -229,6 +233,9 @@ func newMux(relay *relay.Server) *http.ServeMux {
 	})
 	mux.Handle("GET /relay/connect", relay)
 	mux.HandleFunc("GET /relay/bridge", relay.ServeBridge)
+	if ygg {
+		mux.HandleFunc("GET /relay/ygg", relay.ServeYggdrasil)
+	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(landingPage)
@@ -382,6 +389,17 @@ func trustedProxy(entry string) (netip.Prefix, error) {
 		return netip.Prefix{}, fmt.Errorf("%q is wider than a /%d; name the proxies themselves, or a range that holds nothing else", entry, widest)
 	}
 	return p.Masked(), nil
+}
+
+// onOff reads a switch.
+func onOff(v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "true", "1", "yes":
+		return true, nil
+	case "off", "false", "0", "no":
+		return false, nil
+	}
+	return false, fmt.Errorf("%q is neither on nor off", v)
 }
 
 // setting reads PARLEYPORT_<name>, then KL_RELAY_<name>, which relays set up

@@ -231,3 +231,23 @@ func TestTheZeroIdentityHasNoAgeKey(t *testing.T) {
 		t.Fatal("the zero identity has an age key")
 	}
 }
+
+func TestTheYggdrasilKeyComesBackFromTheSeedAndDiffersPerDomain(t *testing.T) {
+	a, err := NewIdentity(KindInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := FromSeed(KindInstance, a.Seed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Yggdrasil("app").Equal(b.Yggdrasil("app")) {
+		t.Error("the Yggdrasil key changed when the identity was restored")
+	}
+	if a.Yggdrasil("app").Equal(a.Yggdrasil("fortress")) {
+		t.Error("two domains share a Yggdrasil key")
+	}
+	if a.Yggdrasil("app").Public().(ed25519.PublicKey).Equal(a.Public()) {
+		t.Error("the Yggdrasil key is the member key")
+	}
+}

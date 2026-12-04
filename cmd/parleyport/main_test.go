@@ -153,7 +153,7 @@ func TestTheRelayGoesByItsPublicAddressAndItsDomains(t *testing.T) {
 // Somebody who opens the relay's address in a browser should learn what it is,
 // not meet a bare "404 page not found".
 func TestTheRootSaysWhatTheRelayIs(t *testing.T) {
-	mux := newMux(newRelay(nil, nil))
+	mux := newMux(newRelay(nil, nil), true)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusOK {
@@ -171,7 +171,7 @@ func TestTheRootSaysWhatTheRelayIs(t *testing.T) {
 }
 
 func TestAnUnknownPathStaysNotFound(t *testing.T) {
-	mux := newMux(newRelay(nil, nil))
+	mux := newMux(newRelay(nil, nil), true)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/wp-login.php", nil))
 	if rec.Code != http.StatusNotFound {
@@ -180,11 +180,32 @@ func TestAnUnknownPathStaysNotFound(t *testing.T) {
 }
 
 func TestTheBridgeIsServedBesideTheSocket(t *testing.T) {
-	mux := newMux(newRelay(nil, nil))
+	mux := newMux(newRelay(nil, nil), true)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/relay/bridge", nil))
 	if rec.Code == http.StatusNotFound {
 		t.Error("GET /relay/bridge is not served")
+	}
+}
+
+func TestTheYggdrasilNodesAreServedOnlyWhenSwitchedOn(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		newMux(newRelay(nil, nil), on).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/relay/ygg", nil))
+		if served := rec.Code != http.StatusNotFound; served != on {
+			t.Errorf("switched on = %v, GET /relay/ygg answered %d", on, rec.Code)
+		}
+	}
+}
+
+func TestTheYggdrasilSwitchTakesOnAndOff(t *testing.T) {
+	for v, want := range map[string]bool{"on": true, "ON": true, "true": true, "off": false, "0": false} {
+		if got, err := onOff(v); err != nil || got != want {
+			t.Errorf("onOff(%q) = %v, %v", v, got, err)
+		}
+	}
+	if _, err := onOff("maybe"); err == nil {
+		t.Error("onOff took maybe")
 	}
 }
 

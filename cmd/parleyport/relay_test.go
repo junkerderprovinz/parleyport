@@ -65,7 +65,7 @@ func readRaw(t *testing.T, c *websocket.Conn, want string) frame {
 // its id after reading the challenge, and an older one that sends its hello at
 // once without a proof.
 func TestTheRelayEndpointServesEveryKindOfClient(t *testing.T) {
-	srv := httptest.NewServer(newMux(newRelay([]string{"relay.example.com"}, nil)))
+	srv := httptest.NewServer(newMux(newRelay([]string{"relay.example.com"}, nil), true))
 	t.Cleanup(srv.Close)
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/relay/connect"
 

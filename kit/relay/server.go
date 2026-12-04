@@ -142,8 +142,9 @@ type Server struct {
 	// limiter backs off addresses that keep failing the handshake.
 	limiter *limiter
 	bridges *bridges
+	ygg     yggHubs
 
-	bridgeWait, bridgeIdle time.Duration
+	bridgeWait, bridgeIdle, yggIdle time.Duration
 }
 
 // New returns an empty relay that admits every key. Set Admit to narrow it.
@@ -154,9 +155,11 @@ func New() *Server {
 		pending: map[string]map[string]pending{},
 		limiter: newLimiter(),
 		bridges: newBridges(),
+		ygg:     yggHubs{hubs: map[string]*yggHub{}},
 
 		bridgeWait: bridgeWait,
 		bridgeIdle: bridgeIdle,
+		yggIdle:    yggIdle,
 	}
 }
 

@@ -123,6 +123,18 @@ func (i Identity) Age() age.Identity {
 	return i.age
 }
 
+// Yggdrasil is the key i's Yggdrasil node goes by in the group of domain.
+// It is drawn from the seed like the age key, and apart from the member key
+// and per domain, so two groups of one instance run two nodes that cannot be
+// mistaken for each other.
+func (i Identity) Yggdrasil(domain string) ed25519.PrivateKey {
+	seed, err := hkdf.Key(sha256.New, i.key.Seed(), nil, "parleyport member yggdrasil key v1:"+domain, ed25519.SeedSize)
+	if err != nil {
+		panic(err) // hkdf fails only for a length SHA-256 cannot give
+	}
+	return ed25519.NewKeyFromSeed(seed)
+}
+
 // Recipient is the age recipient of i, a post-quantum hybrid one, "" for the
 // zero Identity.
 func (i Identity) Recipient() string { return i.recipient }
