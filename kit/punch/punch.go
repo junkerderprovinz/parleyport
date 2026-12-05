@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+	"golang.org/x/net/ipv4"
+	"golang.org/x/net/ipv6"
 )
 
 const (
@@ -30,6 +32,12 @@ const (
 	guessAfter = 2 * time.Second
 	// guessSpread is how far around a reflected port the guessing goes.
 	guessSpread = 32
+	// answerHold is how long the answering side pings with primeTTL unless
+	// the dialer reaches it first.
+	answerHold = time.Second
+	// primeTTL lets a ping pass a home router and a NAT in front of it, and
+	// on the internet dies long before the peer's NAT.
+	primeTTL = 3
 
 	tokenSize = 16
 )
@@ -72,6 +80,9 @@ type Port struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// ttl keeps one low-TTL send at a time, since the TTL is the socket's.
+	ttl sync.Mutex
 
 	mu       sync.Mutex
 	sessions map[Token]*session
@@ -331,7 +342,7 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go p.spray(ctx, token, candidates, s.seen)
+	go p.spray(ctx, token, candidates, s.seen, !dial)
 
 	if !dial {
 		select {
@@ -384,32 +395,87 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 
 // spray pings every candidate until ctx ends, every address a ping of the
 // peer came from, and from guessAfter on the ports around each public
-// candidate as well.
-func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPort, seen <-chan netip.AddrPort) {
+// candidate as well. With hold set it pings with primeTTL until answerHold
+// is over or the peer's first ping is in.
+func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPort, seen <-chan netip.AddrPort, hold bool) {
 	ping := punchPacket(punchPing, token)
+	send := func(to []netip.AddrPort) {
+		if hold {
+			p.pingLow(ping, to)
+			return
+		}
+		for _, c := range to {
+			_, _ = p.tr.WriteTo(ping, net.UDPAddrFromAddrPort(c))
+		}
+	}
+	targets := slices.DeleteFunc(slices.Clone(candidates), p.own)
 	t := time.NewTicker(pingEvery)
 	defer t.Stop()
 	start := time.Now()
 	guessed := false
-	targets := slices.Clone(candidates)
+	send(targets)
 	for {
-		for _, c := range targets {
-			_, _ = p.tr.WriteTo(ping, net.UDPAddrFromAddrPort(c))
-		}
-		if !guessed && time.Since(start) >= guessAfter {
-			guessed = true
-			targets = append(targets, guesses(candidates)...)
-		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if hold && time.Since(start) >= answerHold {
+				hold = false
+			}
+			if !guessed && time.Since(start) >= guessAfter {
+				guessed = true
+				targets = append(targets, guesses(candidates)...)
+			}
+			send(targets)
 		case from := <-seen:
+			if hold {
+				hold = false
+				send(targets)
+			}
 			if !slices.Contains(targets, from) {
 				targets = append(targets, from)
-				_, _ = p.tr.WriteTo(ping, net.UDPAddrFromAddrPort(from))
+				send([]netip.AddrPort{from})
 			}
 		}
+	}
+}
+
+// own reports whether addr is the port itself, which the loopback candidate
+// of a peer on the same host names when both have the same port number.
+func (p *Port) own(addr netip.AddrPort) bool {
+	if addr.Port() != p.Addr().Port() {
+		return false
+	}
+	if addr.Addr().IsLoopback() || addr == p.Addr() {
+		return true
+	}
+	return slices.Contains(hostAddrs(addr.Port()), addr)
+}
+
+// pingLow sends ping to every target with primeTTL. Where the socket's TTL
+// cannot be read, and so not be put back, the pings go out as usual. QUIC
+// packets of other links sent in between go out low as well and are lost,
+// which QUIC repairs.
+func (p *Port) pingLow(ping []byte, targets []netip.AddrPort) {
+	p.ttl.Lock()
+	defer p.ttl.Unlock()
+	c4, c6 := ipv4.NewConn(p.udp), ipv6.NewConn(p.udp)
+	ttl, err4 := c4.TTL()
+	hops, err6 := c6.HopLimit()
+	if err4 == nil {
+		err4 = c4.SetTTL(primeTTL)
+	}
+	if err6 == nil {
+		err6 = c6.SetHopLimit(primeTTL)
+	}
+	for _, c := range targets {
+		_, _ = p.tr.WriteTo(ping, net.UDPAddrFromAddrPort(c))
+	}
+	if err4 == nil {
+		_ = c4.SetTTL(ttl)
+	}
+	if err6 == nil {
+		_ = c6.SetHopLimit(hops)
 	}
 }
 
