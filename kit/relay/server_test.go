@@ -263,6 +263,96 @@ func TestUnroutableRequestAnswersImmediately(t *testing.T) {
 	}
 }
 
+// A burst of requests at a missing target fills the sender's queue with its
+// own refusals, and the sender waits for them to drain rather than being
+// dropped for them.
+func TestASenderIsNotDroppedForTheRefusalsItCausedItself(t *testing.T) {
+	s := New()
+	a := newFakeConn()
+	a.block = make(chan struct{})
+	if err := s.Join("key-1", a, Announce{InstanceID: "alpha"}, true); err != nil {
+		t.Fatal(err)
+	}
+	n := 2 * queueDepth
+	frames := make([][]byte, n)
+	for i := range frames {
+		frame, err := Encode(TypeProxyRequest, ProxyRequest{RequestID: fmt.Sprintf("r%d", i), Target: "charlie"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frames[i] = frame
+	}
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		for _, frame := range frames {
+			s.Route(a, frame)
+		}
+	}()
+
+	// The burst gets time to fill whatever it may before the sender drains.
+	time.Sleep(100 * time.Millisecond)
+	close(a.block)
+	<-sent
+
+	answers(t, a, n)
+	if s.Len() != 1 {
+		t.Error("the sender was dropped for its own refusals")
+	}
+}
+
+// Refusals a sender keeps provoking leave room for the answers its open
+// requests get when their target goes away.
+func TestRefusalsLeaveRoomForTheAnswersOfOpenRequests(t *testing.T) {
+	s := New()
+	a := newFakeConn()
+	a.block = make(chan struct{})
+	if err := s.Join("key-1", a, Announce{InstanceID: "alpha"}, true); err != nil {
+		t.Fatal(err)
+	}
+	b := join(t, s, "key-1", "bravo")
+	next(t, b, "no sibling announce")
+	for i := range maxPendingPerSender {
+		send(t, s, a, TypeProxyRequest, ProxyRequest{RequestID: fmt.Sprintf("open-%d", i), Target: "bravo"})
+		next(t, b, "a within-budget request was refused")
+	}
+	n := 2 * queueDepth
+	frames := make([][]byte, n)
+	for i := range frames {
+		frame, err := Encode(TypeProxyRequest, ProxyRequest{RequestID: fmt.Sprintf("over-%d", i), Target: "bravo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frames[i] = frame
+	}
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		for _, frame := range frames {
+			s.Route(a, frame)
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	s.Leave(b)
+	if s.Len() != 1 {
+		t.Fatal("the sender was dropped when the answers to its open requests came")
+	}
+	close(a.block)
+	<-sent
+	answers(t, a, maxPendingPerSender+n)
+}
+
+// answers reads n proxy responses off f, past any announce or presence.
+func answers(t *testing.T, f *fakeConn, n int) {
+	t.Helper()
+	for got := 0; got < n; {
+		if env := next(t, f, fmt.Sprintf("answer %d of %d never came", got+1, n)); env.Type == TypeProxyResponse {
+			got++
+		}
+	}
+}
+
 // TestFullQueueDropsOnlyThatConnection: an instance that cannot drain is
 // disconnected, and everyone else on the key keeps being routed.
 func TestFullQueueDropsOnlyThatConnection(t *testing.T) {

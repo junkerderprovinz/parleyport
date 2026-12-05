@@ -29,6 +29,9 @@ import (
 // while one connection briefly stalls.
 const queueDepth = 64
 
+// refusedDepth is how many refusals may sit unwritten for one connection.
+const refusedDepth = 16
+
 // helloLimit caps what a connection may send before its hello is checked. A
 // hello is a key, an instance id, a short sealed identity and at most a proof
 // of the id, so a larger first frame only costs the relay memory on behalf of
@@ -69,6 +72,10 @@ type client struct {
 	// Server.Confine).
 	only string
 	send chan []byte
+	// refused carries the relay's own refusals of this connection's requests.
+	// They wait for room here instead of taking the queue that the answers to
+	// its open requests need.
+	refused chan []byte
 	// quit is closed once, by stop, to end the writer goroutine. send is never
 	// closed: frames are pushed into it without the server lock, so closing it
 	// would race a live send.
@@ -269,6 +276,7 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 		proven:   proven,
 		only:     s.confined(key),
 		send:     make(chan []byte, queueDepth),
+		refused:  make(chan []byte, refusedDepth),
 		quit:     make(chan struct{}),
 	}
 
@@ -448,7 +456,13 @@ func (s *Server) routeRequest(c Conn, req ProxyRequest) {
 	s.mu.Unlock()
 
 	if refusal != nil {
-		s.enqueue(cl, frameOf(TypeProxyResponse, *refusal))
+		// Route runs on the sender's own read loop, so waiting for room only
+		// slows that sender down. Dropping it would punish a burst the relay
+		// answered itself.
+		select {
+		case cl.refused <- frameOf(TypeProxyResponse, *refusal):
+		case <-cl.quit:
+		}
 		return
 	}
 	req.Sender = cl.announce.InstanceID
@@ -604,18 +618,20 @@ func (s *Server) writeLoop(cl *client) {
 			return
 		default:
 		}
+		var frame []byte
 		select {
 		case <-cl.quit:
 			return
-		case frame := <-cl.send:
-			if err := sendFrame(context.Background(), cl.conn, frame, writeTimeout); err != nil {
-				why := "write: " + err.Error()
-				if errors.Is(err, errStalled) {
-					why = fmt.Sprintf("write: no progress for %s", writeTimeout)
-				}
-				s.leave(cl.conn, why)
-				return
+		case frame = <-cl.send:
+		case frame = <-cl.refused:
+		}
+		if err := sendFrame(context.Background(), cl.conn, frame, writeTimeout); err != nil {
+			why := "write: " + err.Error()
+			if errors.Is(err, errStalled) {
+				why = fmt.Sprintf("write: no progress for %s", writeTimeout)
 			}
+			s.leave(cl.conn, why)
+			return
 		}
 	}
 }
