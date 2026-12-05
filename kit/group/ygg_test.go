@@ -49,10 +49,22 @@ func TestMembersOnAnOwnRelayReachEachOtherOverYggdrasil(t *testing.T) {
 	}
 }
 
-func TestAGroupOffAnOwnRelayRunsNoYggdrasilNode(t *testing.T) {
+// The project relay serves Yggdrasil too, within the same limits as its
+// bridges.
+func TestMembersOnTheProjectRelayLinkUpOverYggdrasil(t *testing.T) {
+	s := setup{relay: yggRelayServer(t), project: true, noListener: true}
+	a, b := open(t, "alpha", s), open(t, "bravo", s)
+	waitFor(t, "both on the relay", func() bool { return a.g.RelayConnected() && b.g.RelayConnected() })
+	meet(t, a, b)
+	waitFor(t, "each knowing the other's Yggdrasil address", func() bool {
+		return a.g.wideOf(b.id) != "" && b.g.wideOf(a.id) != ""
+	})
+}
+
+func TestAGroupWithoutARelayRunsNoYggdrasilNode(t *testing.T) {
 	a := open(t, "alpha", setup{})
 	if a.g.node() != nil {
-		t.Error("a group off any own relay started a Yggdrasil node")
+		t.Error("a group without a relay started a Yggdrasil node")
 	}
 }
 

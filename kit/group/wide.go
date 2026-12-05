@@ -43,9 +43,9 @@ type wideNode struct {
 	port *punch.Port
 }
 
-// startYggdrasil starts the loop that links a group on its own relay to the
-// relay's node. The node itself comes up with the first link, so a relay
-// without nodes costs the group nothing.
+// startYggdrasil starts the loop that links a group to its relay's node. The
+// node itself comes up with the first link, so a relay without nodes costs
+// the group nothing.
 func (g *Group) startYggdrasil(key ed25519.PrivateKey) {
 	g.wg.Go(func() { g.keepLinked(key) })
 }

@@ -95,7 +95,10 @@ type node struct {
 }
 
 type setup struct {
-	relay    string
+	relay string
+	// project opens the group in RelayProject mode, with relay standing in
+	// for the project relay.
+	project  bool
 	lan      *lan.Service
 	store    *memStore
 	secret   []byte
@@ -150,7 +153,13 @@ func openGroup(t *testing.T, n *node, s setup) *Group {
 		secret = testSecret
 	}
 	mode, url := RelayOff, ""
-	if s.relay != "" {
+	switch {
+	case s.project:
+		mode = RelayProject
+		was := projectRelay
+		projectRelay = s.relay
+		t.Cleanup(func() { projectRelay = was })
+	case s.relay != "":
 		mode, url = RelayOwn, s.relay
 	}
 	var set keys.Set

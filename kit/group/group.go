@@ -472,7 +472,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		cancel()
 		return nil, err
 	}
-	if cfg.Relay == RelayOwn && g.client != nil {
+	if g.client != nil {
 		g.startYggdrasil(cfg.Identity.Yggdrasil(string(cfg.Domain)))
 	}
 	if g.onChange != nil {
@@ -490,11 +490,14 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 	return g, nil
 }
 
+// projectRelay is the relay RelayProject dials.
+var projectRelay = relay.DefaultURL
+
 // relayURL is the relay cfg names, "" for none.
 func relayURL(cfg Config) (string, error) {
 	switch cfg.Relay {
 	case RelayProject, "":
-		return relay.DefaultURL, nil
+		return projectRelay, nil
 	case RelayOwn:
 		return cfg.RelayURL, nil
 	case RelayOff:
