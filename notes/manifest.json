@@ -3,7 +3,11 @@
   "name": "ParleyPort",
   "version": "0.1.0",
   "minAppVersion": "1.8.7",
-  "description": "Syncs your vault between your devices, end to end encrypted, over ParleyPort. Notes stay plain files, and when two devices edit the same note, both versions are kept.",
+  "description": "Syncs your vault across all your devices. Just simpler and more reliable! End to end encrypted, with no account and no server to set up. Edits made at the same time merge line by line.",
   "author": "Junker der Provinz",
+  "fundingUrl": {
+    "Buy Me a Coffee": "https://buymeacoffee.com/junkerderprovinz",
+    "PayPal": "https://www.paypal.com/donate/?hosted_button_id=76FVV52TKXTUS"
+  },
   "isDesktopOnly": false
 }

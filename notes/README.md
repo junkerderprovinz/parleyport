@@ -1,8 +1,11 @@
-# Notes
+# ParleyPort for Obsidian
 
-Note sync for Obsidian over ParleyPort. Your devices keep a vault in step through the relay, end to end encrypted. Notes stay plain Markdown files, and when two devices edit the same note before they have seen each other, both versions are kept.
+Your vault on every device, in step as soon as you save. Start a group on one device, type its twelve words on the others, and that is all the setup there is. You need no account and no server of your own.
 
-This is a prototype. Its tests run against the relay and the kit in this repository, but it has not been used on a real vault yet.
+- When two devices changed the same note while apart, ParleyPort merges both versions line by line. Only when both changed the same line do you get the two versions side by side, and nothing is lost.
+- Everything is encrypted on your device before it leaves. The relay passes it on and cannot read it.
+- It works across networks: at home, on mobile data, behind any router.
+- If you would rather use your own relay, run ParleyPort on your server and switch on "Own relay".
 
 ## How it works
 
@@ -11,7 +14,7 @@ Every device joins a group with twelve words, like the other ParleyPort apps. Th
 For each file, a device keeps the hash of its content and a version vector. Devices never push to each other. A device that changes something tells the others, and each of them pulls what is new, checks the hash and writes the file. Nothing a peer sends can change a device unless that device asked for it.
 
 - Edits reach the other devices within a second or two while they are online.
-- When two versions do not know about each other, every device keeps the same one in place and puts the other next to it as `Note (conflict Phone 3fa2c1).md`. The plugin shows both side by side and lets you keep one or both.
+- When two versions of a note do not know about each other, every device merges them line by line against the last version both had, and arrives at the same result. Where both changed the same lines, every device keeps the same version in place and puts the other next to it as `Note (conflict Phone 3fa2c1).md`. The plugin shows both side by side and lets you keep one or both. Attachments and other files are never merged.
 - If one device deletes a note while another edits it, the edit survives.
 - Renames move the file on the other devices without fetching it again.
 - Attachments travel like notes, in chunks of 4 MB, up to a limit you set.
