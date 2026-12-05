@@ -184,7 +184,7 @@ ParleyPort runs as a fixed user and cannot write to folders you create yourself.
 
 <p><a id="6-obsidian" href="#6-obsidian"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/sections/6-obsidian-dark.svg"><img src=".github/assets/sections/6-obsidian.svg" alt="6. Obsidian" width="100%"></picture></a></p>
 
-ParleyPort for Obsidian keeps your vault on every device in step as soon as you save. Start a group on one device, type its twelve words on the others, and that is all the setup there is. You need no account and no server of your own.
+ParleyPort for Obsidian keeps your vault on every device in step as soon as you save. Start a group on one device, type its twelve words on the others, and that is all the setup there is. You need no database, no account and no server of your own.
 
 - When two devices changed the same note while apart, ParleyPort merges both versions line by line. Only when both changed the same line do you get the two versions side by side, and nothing is lost.
 - Each device keeps the last fifty versions of every note. "Show versions of this note" lists them, and any one can be put back.

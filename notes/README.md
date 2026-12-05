@@ -1,6 +1,6 @@
 # ParleyPort for Obsidian
 
-Your vault on every device, in step as soon as you save. Start a group on one device, type its twelve words on the others, and that is all the setup there is. You need no account and no server of your own.
+Your vault on every device, in step as soon as you save. Start a group on one device, type its twelve words on the others, and that is all the setup there is. You need no database, no account and no server of your own.
 
 - When two devices changed the same note while apart, ParleyPort merges both versions line by line. Only when both changed the same line do you get the two versions side by side, and nothing is lost.
 - Everything is encrypted on your device before it leaves. The relay passes it on and cannot read it.
