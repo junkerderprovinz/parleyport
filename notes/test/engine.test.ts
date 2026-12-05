@@ -18,7 +18,7 @@ interface Device {
 function network() {
   const devices = new Map<string, Device>();
   const links = new Map<string, Set<string>>();
-  function add(id: string, opts: { chunkBytes?: number } = {}): Device {
+  function add(id: string, opts: { chunkBytes?: number; skip?: (path: string) => boolean } = {}): Device {
     const store = new MemoryStore();
     const calls: string[] = [];
     const conflicts: Conflict[] = [];
@@ -29,6 +29,7 @@ function network() {
       store,
       history: new MemoryHistory(),
       chunkBytes: opts.chunkBytes,
+      skip: opts.skip,
       transport: {
         peers: () => [...(links.get(id) ?? [])].map((p) => ({ id: p, name: p.toUpperCase() })),
         call: async (target, method, path, body): Promise<Answer> => {
@@ -355,6 +356,36 @@ describe('concurrent edits to different lines', () => {
     await a.engine.pullFrom('b');
     await b.engine.pullFrom('a');
     expect(a.store.paths().filter((p) => p.includes('(conflict'))).toHaveLength(1);
+  });
+});
+
+describe('skipped folders', () => {
+  it('leaves out what it skips, in both directions', async () => {
+    const net = network();
+    const a = net.add('a');
+    const b = net.add('b', { skip: (p) => p.startsWith('Privat/') });
+    net.link('a', 'b');
+    await write(a, 'Privat/a.md', 'von A');
+    await write(a, 'Plan.md', 'Plan');
+    await write(b, 'Privat/b.md', 'von B');
+    await b.engine.pullFrom('a');
+    await a.engine.pullFrom('b');
+    expect(b.store.paths()).toEqual(['Plan.md', 'Privat/b.md']);
+    expect(a.store.paths()).toEqual(['Plan.md', 'Privat/a.md']);
+  });
+
+  it('fetches what it skipped once it no longer skips it', async () => {
+    let skipping = true;
+    const net = network();
+    const a = net.add('a');
+    const b = net.add('b', { skip: (p) => skipping && p.startsWith('Privat/') });
+    net.link('a', 'b');
+    await write(a, 'Privat/a.md', 'von A');
+    await b.engine.pullFrom('a');
+    skipping = false;
+    b.engine.pullAgain();
+    await b.engine.pullFrom('a');
+    expect(await text(b, 'Privat/a.md')).toBe('von A');
   });
 });
 

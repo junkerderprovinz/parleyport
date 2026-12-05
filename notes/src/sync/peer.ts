@@ -18,6 +18,8 @@ export interface PeerOptions {
   history?: History;
   state?: SyncState;
   maxFileBytes?: number;
+  /** Paths that stay on this device. */
+  skip?: (path: string) => boolean;
   onState?: (state: SyncState) => void;
   onConflict?: (c: Conflict) => void;
   onResolved?: (copy: string) => void;
@@ -75,6 +77,7 @@ export class SyncPeer {
       history: opts.history,
       state: opts.state,
       maxFileBytes: opts.maxFileBytes,
+      skip: opts.skip,
       transport: {
         peers: () => relay.siblings().map((s) => ({ id: s.id, name: s.name ?? s.id.slice(0, 8) })),
         call: (target, method, path, body) => relay.call(target, method, path, body),

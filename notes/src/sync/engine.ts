@@ -73,6 +73,8 @@ export interface EngineOptions {
   state?: SyncState;
   chunkBytes?: number;
   maxFileBytes?: number;
+  /** Paths this device keeps to itself: it neither offers nor takes them. */
+  skip?: (path: string) => boolean;
   onConflict?: (c: Conflict) => void;
   /** A conflict copy is gone, here or on a peer, so the conflict is settled. */
   onResolved?: (copy: string) => void;
@@ -171,9 +173,19 @@ export class SyncEngine {
         await this.refresh(f.path, f);
       }
       for (const [path, e] of Object.entries(this.state.entries)) {
-        if (e.hash !== null && !present.has(path)) this.recordDeleted(path);
+        if (e.hash !== null && !present.has(path) && !this.skipped(path)) this.recordDeleted(path);
       }
     });
+  }
+
+  private skipped(path: string): boolean {
+    return this.opts.skip?.(path) ?? false;
+  }
+
+  /** Asks every peer for everything again, for what a changed skip list lets in. */
+  pullAgain(): void {
+    this.state.peers = {};
+    this.changed();
   }
 
   localChanged(path: string): Promise<void> {
@@ -187,12 +199,14 @@ export class SyncEngine {
   localRenamed(from: string, to: string): Promise<void> {
     return this.locked(async () => {
       await this.refresh(to);
-      if (!(await this.opts.store.exists(from))) this.recordDeleted(from, to);
+      if (this.skipped(from) || (await this.opts.store.exists(from))) return;
+      this.recordDeleted(from, this.skipped(to) ? undefined : to);
     });
   }
 
   /** Brings what this device knows of path up to the file on disk. */
   private async refresh(path: string, stat?: FileStat): Promise<void> {
+    if (this.skipped(path)) return;
     const entry = this.state.entries[path];
     const seen = this.state.seen[path];
     if (!stat && !(await this.opts.store.exists(path))) {
@@ -321,13 +335,13 @@ export class SyncEngine {
     const remote = new Map(entries);
     const done = new Set<string>();
     for (const [from, r] of entries) {
-      if (r.hash === null && r.renamedTo && (await this.applyRename(from, r, remote.get(r.renamedTo)))) {
+      if (r.hash === null && r.renamedTo && !this.skipped(from) && !this.skipped(r.renamedTo) && (await this.applyRename(from, r, remote.get(r.renamedTo)))) {
         done.add(from).add(r.renamedTo);
       }
     }
     const arrived: string[] = [];
     for (const [path, r] of entries) {
-      if (done.has(path)) continue;
+      if (done.has(path) || this.skipped(path)) continue;
       try {
         if (await this.applyOne(peer, path, r)) arrived.push(path);
       } catch (e) {
