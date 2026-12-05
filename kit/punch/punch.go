@@ -90,6 +90,8 @@ type Port struct {
 	stun     chan packet
 	// mapped is where the gateway forwards to the port, if Map got it to.
 	mapped netip.AddrPort
+	// reflected is where the relay last saw the port.
+	reflected netip.AddrPort
 }
 
 type packet struct {
@@ -343,6 +345,20 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go p.spray(ctx, token, candidates, s.seen, !dial)
+	// turn lets one dial run at a time, from the port or a probe, so that
+	// both sides end up on the same connection.
+	turn := make(chan struct{}, 1)
+	var probed chan net.Conn
+	if p.hard() {
+		probed = make(chan net.Conn)
+		go func() {
+			select {
+			case <-time.After(guessAfter):
+				p.probe(ctx, token, peer, candidates, turn, dial, probed)
+			case <-ctx.Done():
+			}
+		}()
+	}
 
 	if !dial {
 		select {
@@ -356,6 +372,8 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 				return nil, err
 			}
 			return &conn{Stream: st, c: c}, nil
+		case c := <-probed:
+			return c, nil
 		case <-ctx.Done():
 			return nil, ErrNoPath
 		case <-p.ctx.Done():
@@ -370,21 +388,33 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 				continue
 			}
 			tried[addr] = true
+			select {
+			case turn <- struct{}{}:
+			case c := <-probed:
+				return c, nil
+			case <-ctx.Done():
+				return nil, ErrNoPath
+			}
 			c, err := p.tr.Dial(ctx, net.UDPAddrFromAddrPort(addr), clientTLS(p.cert, peer), quicConfig())
 			if err != nil {
+				<-turn
 				continue
 			}
 			st, err := c.OpenStreamSync(ctx)
 			if err != nil {
 				_ = c.CloseWithError(0, "")
+				<-turn
 				continue
 			}
 			// The peer sees the stream only once something crosses it.
 			if _, err := st.Write([]byte{0}); err != nil {
 				_ = c.CloseWithError(0, "")
+				<-turn
 				continue
 			}
 			return &conn{Stream: st, c: c}, nil
+		case c := <-probed:
+			return c, nil
 		case <-ctx.Done():
 			return nil, ErrNoPath
 		case <-p.ctx.Done():
@@ -395,8 +425,9 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 
 // spray pings every candidate until ctx ends, every address a ping of the
 // peer came from, and from guessAfter on the ports around each public
-// candidate as well. With hold set it pings with primeTTL until answerHold
-// is over or the peer's first ping is in.
+// candidate as well, and if the port is wild, random ports on the peer's
+// public addresses. With hold set it pings with primeTTL until answerHold is
+// over or the peer's first ping is in.
 func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPort, seen <-chan netip.AddrPort, hold bool) {
 	ping := punchPacket(punchPing, token)
 	send := func(to []netip.AddrPort) {
@@ -413,6 +444,7 @@ func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPo
 	defer t.Stop()
 	start := time.Now()
 	guessed := false
+	wild := p.wild()
 	send(targets)
 	for {
 		select {
@@ -427,6 +459,9 @@ func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPo
 				targets = append(targets, guesses(candidates)...)
 			}
 			send(targets)
+			if wild && guessed {
+				send(randomPorts(candidates, tries))
+			}
 		case from := <-seen:
 			if hold {
 				hold = false
@@ -485,7 +520,7 @@ func guesses(candidates []netip.AddrPort) []netip.AddrPort {
 	var out []netip.AddrPort
 	for _, c := range candidates {
 		ip := c.Addr()
-		if !ip.Is4() || ip.IsPrivate() || ip.IsLoopback() {
+		if !public4(ip) {
 			continue
 		}
 		for d := 1; d <= guessSpread; d++ {
@@ -500,15 +535,20 @@ func guesses(candidates []netip.AddrPort) []netip.AddrPort {
 }
 
 // conn is one QUIC stream as a connection. Closing it closes the whole QUIC
-// connection, which carries nothing else.
+// connection, which carries nothing else, and the probe it runs on, if any.
 type conn struct {
 	*quic.Stream
-	c *quic.Conn
+	c    *quic.Conn
+	done func()
 }
 
 func (c *conn) LocalAddr() net.Addr  { return c.c.LocalAddr() }
 func (c *conn) RemoteAddr() net.Addr { return c.c.RemoteAddr() }
 func (c *conn) Close() error {
 	_ = c.Stream.Close()
-	return c.c.CloseWithError(0, "")
+	err := c.c.CloseWithError(0, "")
+	if c.done != nil {
+		c.done()
+	}
+	return err
 }

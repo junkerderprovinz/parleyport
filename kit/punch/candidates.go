@@ -30,6 +30,9 @@ func (p *Port) Candidates(ctx context.Context, stun netip.AddrPort) []netip.Addr
 	if stun.IsValid() {
 		if addr, err := Reflect(&stunConn{p: p, ctx: ctx}, stun, reflectTimeout); err == nil {
 			out = append(out, addr)
+			p.mu.Lock()
+			p.reflected = addr
+			p.mu.Unlock()
 		}
 	}
 	return order(out)
