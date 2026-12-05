@@ -7,6 +7,9 @@
 # is signed for, and c1d52cbd... the group key BombVault derives from the
 # all-zero secret. Both are in kit/testdata/vectors.json, copied from the apps'
 # own tests.
+#
+# The frameKey and groupKey of notes/test/vectors.json come from the fixed
+# all-sevens seed and all-nines secret in notes/interop.
 
 [extend]
 useDefault = true
@@ -16,4 +19,6 @@ description = "Published test vectors of the apps that use the relay"
 regexes = [
   '''relay-key-of-the-vector-0123456789''',
   '''c1d52cbdb3cf9da68feb37b64543669aeb532e80e81c84390582f8e8dd70a4ee''',
+  '''ZxFQhPB6Lzbc931DqFDFx9anyhrmjiAmpO\/xAbZx9N0=''',
+  '''62a2bd3478ba2d6fcc889519abca1e2c2ff205c3451e3ce16ad05a3c013c8c43''',
 ]
