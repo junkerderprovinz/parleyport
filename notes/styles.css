@@ -208,9 +208,13 @@
   border-radius: var(--radius-l);
 }
 
-.parleyport-settings .pp-about h3 {
+.parleyport-settings .pp-about .setting-item-heading {
   margin: 0 0 var(--size-4-2);
   padding: 0;
+  border: none;
+}
+
+.parleyport-settings .pp-about .setting-item-heading .setting-item-name {
   font-size: var(--font-ui-medium);
   font-weight: var(--font-semibold);
 }

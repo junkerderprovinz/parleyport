@@ -100,12 +100,12 @@ export class SyncPeer {
     await this.engine.scan();
     void this.engine.pruneHistory().catch((e: unknown) => this.opts.log?.(`history cleanup failed: ${String(e)}`));
     this.relay.start();
-    this.sweepTimer = setInterval(() => this.sweep(), this.opts.sweepEvery ?? 60_000);
+    this.sweepTimer = globalThis.setInterval(() => this.sweep(), this.opts.sweepEvery ?? 60_000);
   }
 
   stop(): void {
-    if (this.pokeTimer) clearTimeout(this.pokeTimer);
-    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    if (this.pokeTimer) globalThis.clearTimeout(this.pokeTimer);
+    if (this.sweepTimer) globalThis.clearInterval(this.sweepTimer);
     this.relay.close();
   }
 
@@ -153,8 +153,8 @@ export class SyncPeer {
   }
 
   private schedulePoke(): void {
-    if (this.pokeTimer) clearTimeout(this.pokeTimer);
-    this.pokeTimer = setTimeout(() => {
+    if (this.pokeTimer) globalThis.clearTimeout(this.pokeTimer);
+    this.pokeTimer = globalThis.setTimeout(() => {
       this.pokeTimer = null;
       void this.engine.pokeAll();
     }, this.opts.pokeDelay ?? 500);

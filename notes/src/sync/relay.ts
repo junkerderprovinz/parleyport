@@ -89,7 +89,7 @@ export class RelayClient {
 
   close(): void {
     this.closed = true;
-    if (this.retry) clearTimeout(this.retry);
+    if (this.retry) globalThis.clearTimeout(this.retry);
     this.socket?.close();
     this.dropped();
   }
@@ -97,7 +97,7 @@ export class RelayClient {
   /** Dials again at once, as after a phone comes back to the foreground. */
   wake(): void {
     if (this.closed || this.socket) return;
-    if (this.retry) clearTimeout(this.retry);
+    if (this.retry) globalThis.clearTimeout(this.retry);
     this.backoff = minBackoff;
     this.dial();
   }
@@ -117,7 +117,7 @@ export class RelayClient {
     const to = this.recipients.get(target) ?? (this.known.get(target)?.age ? (await groupAge(this.opts.keys)).recipient : null);
     const sealed = await sealCall(this.opts.keys, this.self, to, requestId, target, { method, path, body });
     const answer = new Promise<Answer>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = globalThis.setTimeout(() => {
         this.pending.delete(requestId);
         reject(new Error(`${target} did not answer`));
       }, callTimeout);
@@ -156,7 +156,7 @@ export class RelayClient {
       this.socket = null;
       this.dropped();
       if (this.closed) return;
-      this.retry = setTimeout(() => this.dial(), this.backoff);
+      this.retry = globalThis.setTimeout(() => this.dial(), this.backoff);
       this.backoff = Math.min(this.backoff * 2, maxBackoff);
     };
     socket.onerror = () => this.log('relay connection failed');
@@ -182,7 +182,7 @@ export class RelayClient {
     this.connected = false;
     this.known.clear();
     for (const [id, p] of this.pending) {
-      clearTimeout(p.timer);
+      globalThis.clearTimeout(p.timer);
       p.reject(new Error('the relay connection dropped before the answer came'));
       this.pending.delete(id);
     }
@@ -219,7 +219,7 @@ export class RelayClient {
         const p = r.requestId ? this.pending.get(r.requestId) : undefined;
         if (!p || !r.requestId) return;
         this.pending.delete(r.requestId);
-        clearTimeout(p.timer);
+        globalThis.clearTimeout(p.timer);
         try {
           p.resolve(await this.opened(r.requestId, p, r));
         } catch (e) {

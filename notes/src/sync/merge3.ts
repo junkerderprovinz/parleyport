@@ -15,7 +15,7 @@ interface Hunk {
 // only cost a merge, never make a wrong one.
 const maxCells = 4_000_000;
 
-const linesOf = (text: string): string[] => text.split(/(?<=\n)/).filter((l) => l !== '');
+const linesOf = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
 function hunks(base: string[], side: string[]): Hunk[] {
   let pre = 0;

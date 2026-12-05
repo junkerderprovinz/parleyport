@@ -73,7 +73,7 @@ export class SettingsTab extends PluginSettingTab {
     new Setting(containerEl).setName(t.sectionWhat).setHeading();
     new Setting(containerEl)
       .setName(t.skip)
-      .setDesc(t.skipHint)
+      .setDesc(t.skipHint(this.app.vault.configDir))
       .setClass('pp-join')
       .addTextArea((x) =>
         x.setPlaceholder(t.skipPlaceholder).setValue(settings.skip.join('\n')).onChange(async (v) => {
@@ -250,7 +250,7 @@ export class SettingsTab extends PluginSettingTab {
 
   private about(el: HTMLElement): void {
     const card = el.createEl('section', { cls: 'pp-about' });
-    card.createEl('h3', { text: t.aboutTitle });
+    new Setting(card).setName(t.aboutTitle).setHeading();
     card.createEl('p', { text: t.aboutBody });
     card.createEl('p', { text: t.aboutCoffee });
     const give = card.createDiv({ cls: 'pp-give' });
