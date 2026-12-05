@@ -68,7 +68,12 @@ func twoMembers(t *testing.T, addr string) (alpha, bravo *Client) {
 	t.Helper()
 	alpha = startClient(t, addr, bridgeKey, alphaID, nil)
 	bravo = startClient(t, addr, bridgeKey, bravoID, nil)
-	waitFor(t, "both members on the relay", func() bool { return alpha.Connected() && bravo.Connected() })
+	// Connected turns true once the hello went out, which can be before the
+	// relay joined the member to its key. The relay introduces the two to
+	// each other only after it joined both.
+	waitFor(t, "both members on the relay", func() bool {
+		return len(alpha.Siblings()) == 1 && len(bravo.Siblings()) == 1
+	})
 	return alpha, bravo
 }
 
@@ -156,8 +161,9 @@ func TestTheMonthlyLimitCoversEveryKey(t *testing.T) {
 	go func() { _, _ = calling.Write(make([]byte, 2<<20)) }()
 	_, _ = io.Copy(io.Discard, served)
 
-	other := startClient(t, addr, "another-relay-test-key-0123456789", charlieID, nil)
-	waitFor(t, "the other key's member", other.Connected)
+	otherKey := "another-relay-test-key-0123456789"
+	other := startClient(t, addr, otherKey, charlieID, nil)
+	waitFor(t, "the other key's member", func() bool { return s.members(otherKey) })
 	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
 	defer cancel()
 	if c, err := other.Bridge(ctx, newToken(t), false); err == nil {
