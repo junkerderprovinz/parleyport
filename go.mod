@@ -12,7 +12,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/huin/goupnp v1.3.1
 	github.com/junkerderprovinz/yggdrasil-go v0.5.16-0.20261204003708-324425816798
-	github.com/junkerderprovinz/yggstack v0.0.0-20261204032824-fc43ede7090d
+	github.com/junkerderprovinz/yggstack v0.0.0-20261205010700-59bc382ea6fd
 	github.com/mochi-mqtt/server/v2 v2.7.9
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/quic-go/quic-go v0.66.0
@@ -57,10 +57,11 @@ require (
 	github.com/tinylib/msgp v1.6.4 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
+	golang.org/x/exp v0.0.0-20250711185948-6ae5c78190dc // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	gvisor.dev/gvisor v0.0.0-20250812171554-968e93457fe6 // indirect
+	gvisor.dev/gvisor v0.0.0-20261008000517-3b87f090dbda // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
