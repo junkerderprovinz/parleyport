@@ -1,3 +1,4 @@
+import { copyFile } from 'node:fs/promises';
 import esbuild from 'esbuild';
 
 const watch = process.argv.includes('--watch');
@@ -27,3 +28,5 @@ else {
   await Promise.all([ctx.rebuild(), headless.rebuild()]);
   await Promise.all([ctx.dispose(), headless.dispose()]);
 }
+// Obsidian's catalog reads the manifest from the repository root; a vault wants it beside main.js.
+await copyFile('../manifest.json', 'manifest.json');

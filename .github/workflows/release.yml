@@ -4,7 +4,9 @@ name: Release
 # exact version to GHCR and Docker Hub, creates the GitHub release from
 # .github/release-notes/<tag>.md with cmd/fortress and cmd/notify for both
 # arches attached, and only then moves latest, X.Y and X, so
-# `docker pull ...:latest` never names a version without a release.
+# `docker pull ...:latest` never names a version without a release. The
+# Obsidian plugin follows as a second release X.Y.Z, so manifest.json and
+# versions.json have to carry the number before the tag goes on.
 
 on:
   push:
@@ -31,6 +33,11 @@ jobs:
             echo "::error::no release notes at $file, write them before tagging."
             exit 1
           fi
+      - name: The Obsidian plugin carries the same version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          jq -e --arg v "$version" '.version == $v' manifest.json >/dev/null || { echo "::error::manifest.json is not at $version"; exit 1; }
+          jq -e --arg v "$version" 'has($v)' versions.json >/dev/null || { echo "::error::versions.json has no entry for $version"; exit 1; }
 
   image:
     needs: notes
@@ -205,6 +212,40 @@ jobs:
             dist/notify-linux-amd64
             dist/notify-linux-arm64
             dist/helpers-sha256sums.txt
+
+  # Obsidian's catalog looks for a release whose tag is the manifest version
+  # without the v, with the three plugin files attached.
+  plugin:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: notes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: notes/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - id: v
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        with:
+          tag_name: ${{ steps.v.outputs.version }}
+          name: ${{ steps.v.outputs.version }} for Obsidian
+          target_commitish: ${{ github.sha }}
+          body: The ParleyPort plugin for Obsidian, built from ${{ github.ref_name }}.
+          make_latest: false
+          files: |
+            notes/main.js
+            notes/manifest.json
+            notes/styles.css
 
   latest:
     needs: release
