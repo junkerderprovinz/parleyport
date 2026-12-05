@@ -1,6 +1,8 @@
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import type { FileStat, FileStore, History } from '../sync/store';
+import { utf8 } from '../sync/bytes';
+import { hashOf } from '../sync/engine';
+import type { FileStat, FileStore, History, Version } from '../sync/store';
 
 // A plain folder as a vault. Hidden entries stay out, as they do in Obsidian,
 // and a removed file goes to .trash like Obsidian's local trash.
@@ -83,5 +85,30 @@ export class FsHistory implements History {
   async put(hash: string, data: Uint8Array): Promise<void> {
     await mkdir(this.dir, { recursive: true });
     await writeFile(join(this.dir, hash), data);
+  }
+
+  // A path can hold characters no file name may, so its list is filed under the path's hash.
+  private log(path: string): string {
+    return join(this.dir, 'versions', `${hashOf(utf8(path))}.json`);
+  }
+
+  async versions(path: string): Promise<Version[]> {
+    try {
+      return JSON.parse(await readFile(this.log(path), 'utf8')) as Version[];
+    } catch {
+      return [];
+    }
+  }
+
+  async setVersions(path: string, versions: Version[]): Promise<void> {
+    if (versions.length === 0) return rm(this.log(path), { force: true });
+    await mkdir(join(this.dir, 'versions'), { recursive: true });
+    await writeFile(this.log(path), JSON.stringify(versions));
+  }
+
+  async prune(keep: Set<string>): Promise<void> {
+    for (const name of await readdir(this.dir).catch(() => [])) {
+      if (/^[0-9a-f]{64}$/.test(name) && !keep.has(name)) await rm(join(this.dir, name), { force: true });
+    }
   }
 }

@@ -1,5 +1,7 @@
 import { type DataAdapter, TFile, type Vault, normalizePath } from 'obsidian';
-import type { FileStat, FileStore, History } from '../sync/store';
+import { utf8 } from '../sync/bytes';
+import { hashOf } from '../sync/engine';
+import type { FileStat, FileStore, History, Version } from '../sync/store';
 
 // The vault as the engine sees it. Hidden folders such as .obsidian and .trash
 // stay out, because Vault lists neither. A file deleted by a peer goes to the
@@ -70,5 +72,33 @@ export class AdapterHistory implements History {
   async put(hash: string, data: Uint8Array): Promise<void> {
     if (!(await this.adapter.exists(this.dir))) await this.adapter.mkdir(this.dir);
     await this.adapter.writeBinary(`${this.dir}/${hash}`, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
+  }
+
+  // A path can hold characters no file name may, so its list is filed under the path's hash.
+  private log(path: string): string {
+    return `${this.dir}/versions/${hashOf(utf8(path))}.json`;
+  }
+
+  async versions(path: string): Promise<Version[]> {
+    const log = this.log(path);
+    return (await this.adapter.exists(log)) ? (JSON.parse(await this.adapter.read(log)) as Version[]) : [];
+  }
+
+  async setVersions(path: string, versions: Version[]): Promise<void> {
+    const log = this.log(path);
+    if (versions.length === 0) {
+      if (await this.adapter.exists(log)) await this.adapter.remove(log);
+      return;
+    }
+    if (!(await this.adapter.exists(`${this.dir}/versions`))) await this.adapter.mkdir(`${this.dir}/versions`);
+    await this.adapter.write(log, JSON.stringify(versions));
+  }
+
+  async prune(keep: Set<string>): Promise<void> {
+    if (!(await this.adapter.exists(this.dir))) return;
+    for (const file of (await this.adapter.list(this.dir)).files) {
+      const name = file.slice(file.lastIndexOf('/') + 1);
+      if (/^[0-9a-f]{64}$/.test(name) && !keep.has(name)) await this.adapter.remove(file);
+    }
   }
 }

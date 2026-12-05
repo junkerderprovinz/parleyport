@@ -10,6 +10,7 @@ import type { Answer } from '../src/sync/relay';
 interface Device {
   engine: SyncEngine;
   store: MemoryStore;
+  history: MemoryHistory;
   calls: string[];
   conflicts: Conflict[];
   resolved: string[];
@@ -20,6 +21,7 @@ function network() {
   const links = new Map<string, Set<string>>();
   function add(id: string, opts: { chunkBytes?: number; skip?: (path: string) => boolean } = {}): Device {
     const store = new MemoryStore();
+    const history = new MemoryHistory();
     const calls: string[] = [];
     const conflicts: Conflict[] = [];
     const resolved: string[] = [];
@@ -27,7 +29,7 @@ function network() {
       id,
       name: id.toUpperCase(),
       store,
-      history: new MemoryHistory(),
+      history,
       chunkBytes: opts.chunkBytes,
       skip: opts.skip,
       transport: {
@@ -41,7 +43,7 @@ function network() {
       onConflict: (c) => conflicts.push(c),
       onResolved: (copy) => resolved.push(copy),
     });
-    const d = { engine, store, calls, conflicts, resolved };
+    const d = { engine, store, history, calls, conflicts, resolved };
     devices.set(id, d);
     return d;
   }
@@ -386,6 +388,73 @@ describe('skipped folders', () => {
     b.engine.pullAgain();
     await b.engine.pullFrom('a');
     expect(await text(b, 'Privat/a.md')).toBe('von A');
+  });
+});
+
+describe('version history', () => {
+  const texts = async (d: Device, path: string) =>
+    Promise.all((await d.engine.versions(path)).map(async (v) => `${fromUtf8((await d.engine.versionData(v.hash))!)} by ${v.by}`));
+
+  it('keeps every version of a note, newest first, with the device that wrote it', async () => {
+    const { a, b } = pair();
+    await write(a, 'Plan.md', 'eins');
+    await b.engine.pullFrom('a');
+    await write(a, 'Plan.md', 'zwei');
+    await b.engine.pullFrom('a');
+    await write(b, 'Plan.md', 'drei');
+    expect(await texts(b, 'Plan.md')).toEqual(['drei by B', 'zwei by A', 'eins by A']);
+  });
+
+  it('restores an older version as a new change the others receive', async () => {
+    const { a, b } = pair();
+    await write(a, 'Plan.md', 'eins');
+    await write(a, 'Plan.md', 'zwei');
+    const [, first] = await a.engine.versions('Plan.md');
+    await a.engine.restore('Plan.md', first!.hash);
+    await b.engine.pullFrom('a');
+    expect(await text(a, 'Plan.md')).toBe('eins');
+    expect(await text(b, 'Plan.md')).toBe('eins');
+    expect(await texts(a, 'Plan.md')).toEqual(['eins by A', 'zwei by A', 'eins by A']);
+  });
+
+  it('keeps fifty versions of a note', async () => {
+    const { a } = pair();
+    for (let i = 1; i <= 55; i++) await write(a, 'Plan.md', `Fassung ${i}`);
+    const versions = await texts(a, 'Plan.md');
+    expect(versions).toHaveLength(50);
+    expect(versions[0]).toBe('Fassung 55 by A');
+    expect(versions[49]).toBe('Fassung 6 by A');
+  });
+
+  it('takes the versions along when a note is renamed', async () => {
+    const { a, b } = pair();
+    await write(a, 'alt.md', 'eins');
+    await write(a, 'alt.md', 'zwei');
+    await b.engine.pullFrom('a');
+    await a.store.rename('alt.md', 'neu.md');
+    await a.engine.localRenamed('alt.md', 'neu.md');
+    await b.engine.pullFrom('a');
+    expect(await texts(a, 'neu.md')).toEqual(['zwei by A', 'eins by A']);
+    expect(await texts(b, 'neu.md')).toEqual(['zwei by A']);
+    expect(await a.engine.versions('alt.md')).toEqual([]);
+  });
+
+  it('keeps no versions of attachments', async () => {
+    const { a } = pair();
+    await write(a, 'Bild.png', new Uint8Array([1, 2, 3]));
+    expect(await a.engine.versions('Bild.png')).toEqual([]);
+  });
+
+  it('clears out stored versions that nothing refers to any more', async () => {
+    const { a } = pair();
+    for (let i = 1; i <= 55; i++) await write(a, 'Plan.md', `Fassung ${i}`);
+    await write(a, 'Weg.md', 'kurz da');
+    await a.store.remove('Weg.md');
+    await a.engine.localDeleted('Weg.md');
+    const before = a.history.size();
+    await a.engine.pruneHistory();
+    expect(before - a.history.size()).toBe(5);
+    expect(await texts(a, 'Weg.md')).toEqual(['kurz da by A']);
   });
 });
 

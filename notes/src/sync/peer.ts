@@ -98,6 +98,7 @@ export class SyncPeer {
 
   async start(): Promise<void> {
     await this.engine.scan();
+    void this.engine.pruneHistory().catch((e: unknown) => this.opts.log?.(`history cleanup failed: ${String(e)}`));
     this.relay.start();
     this.sweepTimer = setInterval(() => this.sweep(), this.opts.sweepEvery ?? 60_000);
   }

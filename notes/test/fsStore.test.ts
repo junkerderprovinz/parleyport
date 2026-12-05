@@ -63,4 +63,26 @@ describe('folder history', () => {
   it('has nothing for a hash it never kept', async () => {
     expect(await new FsHistory(fresh()).get('ab12')).toBeNull();
   });
+
+  it('keeps the versions of a path whose name no file could carry', async () => {
+    const h = new FsHistory(join(fresh(), 'history'));
+    const versions = [{ hash: 'a'.repeat(64), at: 2, by: 'Handy' }];
+    await h.setVersions('Fragen: was? wie*.md', versions);
+    expect(await h.versions('Fragen: was? wie*.md')).toEqual(versions);
+    await h.setVersions('Fragen: was? wie*.md', []);
+    expect(await h.versions('Fragen: was? wie*.md')).toEqual([]);
+  });
+
+  it('prunes the content it is not told to keep and leaves the version lists alone', async () => {
+    const dir = join(fresh(), 'history');
+    const h = new FsHistory(dir);
+    const [keep, drop] = ['a'.repeat(64), 'b'.repeat(64)];
+    await h.put(keep, utf8('bleibt'));
+    await h.put(drop, utf8('geht'));
+    await h.setVersions('Plan.md', [{ hash: keep, at: 1, by: 'A' }]);
+    await h.prune(new Set([keep]));
+    expect(await h.get(drop)).toBeNull();
+    expect(fromUtf8((await h.get(keep))!)).toBe('bleibt');
+    expect(await h.versions('Plan.md')).toHaveLength(1);
+  });
 });

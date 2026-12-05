@@ -1,7 +1,7 @@
 import { fromUtf8, randomBytes, toHex, utf8 } from './bytes';
 import { sha256 } from './crypto';
 import type { Answer } from './relay';
-import type { FileStat, FileStore, History } from './store';
+import type { FileStat, FileStore, History, Version } from './store';
 import { merge3 } from './merge3';
 import { type Versions, bump, compare, merge, total } from './versions';
 
@@ -94,8 +94,9 @@ interface Changes {
 
 const pageSize = 500;
 const keptBases = 10;
+const keptVersions = 50;
 
-const mergeable = (path: string) => /\.(md|txt)$/i.test(path);
+export const mergeable = (path: string) => /\.(md|txt)$/i.test(path);
 const isHash = (h: string) => /^[0-9a-f]{64}$/.test(h);
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -198,9 +199,42 @@ export class SyncEngine {
 
   localRenamed(from: string, to: string): Promise<void> {
     return this.locked(async () => {
+      const moved = !this.skipped(from) && !(await this.opts.store.exists(from));
+      if (moved) await this.moveVersions(from, to);
       await this.refresh(to);
-      if (this.skipped(from) || (await this.opts.store.exists(from))) return;
-      this.recordDeleted(from, this.skipped(to) ? undefined : to);
+      if (moved) this.recordDeleted(from, this.skipped(to) ? undefined : to);
+    });
+  }
+
+  /** The versions of path this device has kept, newest first. */
+  async versions(path: string): Promise<Version[]> {
+    return (await this.opts.history?.versions(path)) ?? [];
+  }
+
+  async versionData(hash: string): Promise<Uint8Array | null> {
+    return (await this.opts.history?.get(hash)) ?? null;
+  }
+
+  /** Puts an older version back as a new edit, which then reaches the others like any other. */
+  async restore(path: string, hash: string): Promise<void> {
+    const data = await this.versionData(hash);
+    if (!data) throw new Error(`no stored version ${hash.slice(0, 8)} of ${path}`);
+    await this.opts.store.write(path, data);
+    await this.localChanged(path);
+  }
+
+  /** Drops stored content that no version list and no merge base refers to any more. */
+  pruneHistory(): Promise<void> {
+    return this.locked(async () => {
+      const { history } = this.opts;
+      if (!history) return;
+      const keep = new Set<string>();
+      for (const [path, e] of Object.entries(this.state.entries)) {
+        if (e.hash) keep.add(e.hash);
+        for (const h of e.bases ?? []) keep.add(h);
+        for (const v of await history.versions(path)) keep.add(v.hash);
+      }
+      await history.prune(keep);
     });
   }
 
@@ -223,7 +257,7 @@ export class SyncEngine {
     if (stat) this.state.seen[path] = { size: stat.size, mtime: stat.mtime };
     const old = this.state.entries[path];
     if (old?.hash === hash) return;
-    await this.remember(path, hash, data);
+    await this.remember(path, hash, data, this.opts.name);
     this.state.entries[path] = {
       hash,
       size: data.length,
@@ -236,8 +270,21 @@ export class SyncEngine {
     this.changed();
   }
 
-  private async remember(path: string, hash: string, data: Uint8Array): Promise<void> {
-    if (mergeable(path)) await this.opts.history?.put(hash, data);
+  private async remember(path: string, hash: string, data: Uint8Array, by: string): Promise<void> {
+    const { history } = this.opts;
+    if (!history || !mergeable(path)) return;
+    await history.put(hash, data);
+    const versions = await history.versions(path);
+    if (versions[0]?.hash === hash) return;
+    await history.setVersions(path, [{ hash, at: Date.now(), by }, ...versions].slice(0, keptVersions));
+  }
+
+  private async moveVersions(from: string, to: string): Promise<void> {
+    const { history } = this.opts;
+    const versions = (await history?.versions(from)) ?? [];
+    if (!history || versions.length === 0) return;
+    await history.setVersions(to, versions);
+    await history.setVersions(from, []);
   }
 
   private recordDeleted(path: string, renamedTo?: string): void {
@@ -367,6 +414,7 @@ export class SyncEngine {
     if (!local || local.hash !== moved.hash || compare(gone.versions, local.versions) !== 'after') return false;
     if (there && there.hash !== null) return false;
     await this.opts.store.rename(from, to);
+    await this.moveVersions(from, to);
     this.adopt(from, gone);
     this.adopt(to, moved, merge(moved.versions, there?.versions ?? {}));
     return true;
@@ -451,7 +499,7 @@ export class SyncEngine {
     const data = utf8(text);
     const hash = hashOf(data);
     await store.write(path, data);
-    await this.remember(path, hash, data);
+    await this.remember(path, hash, data, this.opts.name);
     this.state.entries[path] = {
       hash,
       size: data.length,
@@ -470,7 +518,7 @@ export class SyncEngine {
   /** Fetches a version from a peer and keeps it for later merges. */
   private async take(peer: string, path: string, r: Entry): Promise<Uint8Array> {
     const data = await this.fetch(peer, path, r);
-    await this.remember(path, r.hash!, data);
+    await this.remember(path, r.hash!, data, r.by);
     return data;
   }
 
