@@ -76,6 +76,18 @@ func TestTwoPortsMeetAndCarryBytesBothWays(t *testing.T) {
 	}
 }
 
+// A NAT that maps each destination apart shows the peer another port than
+// the relay saw, so the dialing side may know no candidate that works and
+// has to answer where the peer's pings come from.
+func TestADialerWithoutAWorkingCandidateMeetsAPeerThatReachesIt(t *testing.T) {
+	a, ka := newPort(t)
+	b, kb := newPort(t)
+	dead := netip.MustParseAddrPort("127.0.0.1:9")
+	if _, _, err := meetOver(t, a, b, ka, kb, []netip.AddrPort{a.Addr()}, []netip.AddrPort{dead}, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAPortTurnsAwayAPeerWithAnotherKey(t *testing.T) {
 	a, ka := newPort(t)
 	b, _ := newPort(t)

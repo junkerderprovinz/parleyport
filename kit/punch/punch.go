@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -88,6 +89,9 @@ type packet struct {
 // session is one punch on its way.
 type session struct {
 	pong chan netip.AddrPort
+	// seen takes the addresses the peer's pings come from. Behind a NAT that
+	// maps each destination apart they are the only ones that answer.
+	seen chan netip.AddrPort
 }
 
 // Listen opens a port on addr ("" for any address and a free port) for the
@@ -264,6 +268,10 @@ func (p *Port) punched(kind byte, token Token, from netip.AddrPort) {
 	switch kind {
 	case punchPing:
 		_, _ = p.tr.WriteTo(punchPacket(punchPong, token), net.UDPAddrFromAddrPort(from))
+		select {
+		case s.seen <- from:
+		default:
+		}
 	case punchPong:
 		select {
 		case s.pong <- from:
@@ -303,7 +311,7 @@ func (p *Port) accept() {
 // candidates it named, and returns a connection over it. Both sides call it
 // with the same token at about the same time, one of them with dial set.
 func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey, candidates []netip.AddrPort, dial bool) (net.Conn, error) {
-	s := &session{pong: make(chan netip.AddrPort, 16)}
+	s := &session{pong: make(chan netip.AddrPort, 16), seen: make(chan netip.AddrPort, 16)}
 	var incoming chan *quic.Conn
 	p.mu.Lock()
 	p.sessions[token] = s
@@ -323,7 +331,7 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go p.spray(ctx, token, candidates)
+	go p.spray(ctx, token, candidates, s.seen)
 
 	if !dial {
 		select {
@@ -374,15 +382,16 @@ func (p *Port) Connect(ctx context.Context, token Token, peer ed25519.PublicKey,
 	}
 }
 
-// spray pings every candidate until ctx ends, and from guessAfter on the
-// ports around each public one as well.
-func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPort) {
+// spray pings every candidate until ctx ends, every address a ping of the
+// peer came from, and from guessAfter on the ports around each public
+// candidate as well.
+func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPort, seen <-chan netip.AddrPort) {
 	ping := punchPacket(punchPing, token)
 	t := time.NewTicker(pingEvery)
 	defer t.Stop()
 	start := time.Now()
 	guessed := false
-	targets := candidates
+	targets := slices.Clone(candidates)
 	for {
 		for _, c := range targets {
 			_, _ = p.tr.WriteTo(ping, net.UDPAddrFromAddrPort(c))
@@ -395,6 +404,11 @@ func (p *Port) spray(ctx context.Context, token Token, candidates []netip.AddrPo
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case from := <-seen:
+			if !slices.Contains(targets, from) {
+				targets = append(targets, from)
+				_, _ = p.tr.WriteTo(ping, net.UDPAddrFromAddrPort(from))
+			}
 		}
 	}
 }
