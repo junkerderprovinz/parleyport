@@ -2,6 +2,7 @@ import { Modal, Notice, Platform, Plugin, TFile, debounce } from 'obsidian';
 import { fromBase64, randomBytes, toBase64 } from '../sync/bytes';
 import { mergeable } from '../sync/engine';
 import { SyncPeer } from '../sync/peer';
+import type { Timers } from '../sync/relay';
 import type { Conflict, SyncState } from '../sync/engine';
 import { ConflictModal } from './conflicts';
 import { t } from './i18n';
@@ -25,6 +26,14 @@ interface Data {
   secret?: string;
   conflicts: Conflict[];
 }
+
+// The main window rather than activeWindow: a popout's timers stop when it closes.
+const windowTimers: Timers = {
+  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimeout: (id: number) => window.clearTimeout(id),
+  setInterval: (fn, ms) => window.setInterval(fn, ms),
+  clearInterval: (id: number) => window.clearInterval(id),
+};
 
 export default class ParleyPortSync extends Plugin {
   data!: Data;
@@ -127,6 +136,7 @@ export default class ParleyPortSync extends Plugin {
         name: settings.name,
         deployment: Platform.isMobile ? 'obsidian-mobile' : 'obsidian-desktop',
         store: new VaultStore(this.app.vault),
+        timers: windowTimers,
         history: new AdapterHistory(this.app.vault.adapter, `${this.manifest.dir}/history`),
         state,
         maxFileBytes: settings.maxMB * (1 << 20),

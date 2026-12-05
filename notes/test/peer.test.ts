@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
 import { SyncPeer } from '../src/sync/peer';
 import { MemoryStore } from '../src/sync/memoryStore';
-import { type Running, startRelay, until } from './relayHarness';
+import { type Running, countedTimers, nodeTimers, startRelay, until } from './relayHarness';
 
 // Whole devices on a real relay: a change on one shows up on the others
 // without anybody pressing a button.
@@ -20,8 +20,8 @@ afterAll(async () => {
   await relay?.stop();
 });
 
-async function device(name: string, seedByte: number, store = new MemoryStore()) {
-  const p = await SyncPeer.create({ relayUrl: relay.url, secret, seed: new Uint8Array(32).fill(seedByte), name, deployment: 'test', store, pokeDelay: 50 });
+async function device(name: string, seedByte: number, store = new MemoryStore(), timers = nodeTimers) {
+  const p = await SyncPeer.create({ relayUrl: relay.url, secret, seed: new Uint8Array(32).fill(seedByte), name, deployment: 'test', store, pokeDelay: 50, timers });
   peers.push(p);
   await p.start();
   return { peer: p, store };
@@ -63,4 +63,16 @@ describe('devices on a relay', () => {
     await b.peer.deleted('Archiv/Live.md');
     await eventually(async () => !(await a.store.exists('Archiv/Live.md')));
   }, 30_000);
+
+  it('keeps time only with the timers it is given', async () => {
+    const { timers, calls } = countedTimers();
+    const a = await device('Uhr', 35, new MemoryStore(), timers);
+    expect(calls.setInterval).toBe(1);
+    await a.store.write('Takt.md', utf8('tick'));
+    await a.peer.changed('Takt.md');
+    expect(calls.setTimeout).toBeGreaterThan(0);
+    a.peer.stop();
+    expect(calls.clearInterval).toBe(1);
+    expect(calls.clearTimeout).toBeGreaterThan(0);
+  });
 });

@@ -4,11 +4,26 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Timers } from '../src/sync/relay';
 
 // The relay and the Go member are built from this repository, so the client is held to the kit it ships with.
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const bin = join(tmpdir(), 'parleyport-notes-interop');
 const exe = process.platform === 'win32' ? '.exe' : '';
+
+export const nodeTimers: Timers = { setTimeout, clearTimeout, setInterval, clearInterval };
+
+/** Node's timers, counting every call so a test can tell they were the ones used. */
+export function countedTimers() {
+  const calls = { setTimeout: 0, clearTimeout: 0, setInterval: 0, clearInterval: 0 };
+  const timers = {
+    setTimeout: (fn: () => void, ms: number) => (calls.setTimeout++, setTimeout(fn, ms)),
+    clearTimeout: (id: NodeJS.Timeout) => (calls.clearTimeout++, clearTimeout(id)),
+    setInterval: (fn: () => void, ms: number) => (calls.setInterval++, setInterval(fn, ms)),
+    clearInterval: (id: NodeJS.Timeout) => (calls.clearInterval++, clearInterval(id)),
+  };
+  return { timers, calls };
+}
 
 export interface Running {
   url: string;

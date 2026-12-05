@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
 import { deriveKeys, memberFromSeed } from '../src/sync/crypto';
 import { RelayClient } from '../src/sync/relay';
-import { startRelay, startGoMember, type Running, until } from './relayHarness';
+import { countedTimers, nodeTimers, startRelay, startGoMember, type Running, until } from './relayHarness';
 
 // A real ParleyPort relay and a member built from the kit, both from this
 // repository, so the client is tested against the code it has to talk to.
@@ -20,8 +20,8 @@ afterAll(async () => {
   await relay?.stop();
 });
 
-async function client(seedByte: number, name: string, serve = async (call: { body: Uint8Array; path: string }) => ({ status: 200, body: utf8(`${name}:${call.path}:${fromUtf8(call.body)}`) })) {
-  const c = new RelayClient({ url: relay.url, keys, self: await memberFromSeed(new Uint8Array(32).fill(seedByte)), identity: { name, deployment: 'test' }, serve });
+async function client(seedByte: number, name: string, serve = async (call: { body: Uint8Array; path: string }) => ({ status: 200, body: utf8(`${name}:${call.path}:${fromUtf8(call.body)}`) }), timers = nodeTimers) {
+  const c = new RelayClient({ url: relay.url, keys, self: await memberFromSeed(new Uint8Array(32).fill(seedByte)), identity: { name, deployment: 'test' }, serve, timers });
   clients.push(c);
   c.start();
   return c;
@@ -70,6 +70,16 @@ describe('relay client', () => {
     expect(res.body.length).toBe(big.length);
     expect(res.body[1000]).toBe(big[1000]);
   }, 30_000);
+
+  it('times its calls with the timers it is given', async () => {
+    const { timers, calls } = countedTimers();
+    const a = await client(21, 'Lambda', undefined, timers);
+    const b = await client(22, 'My');
+    await until(() => a.siblings().some((s) => s.id === b.id));
+    await a.call(b.id, 'GET', '/zeit');
+    expect(calls.setTimeout).toBe(1);
+    expect(calls.clearTimeout).toBe(1);
+  });
 
   it('talks to a member built from the Go kit', async () => {
     const go = await startGoMember(relay.url);

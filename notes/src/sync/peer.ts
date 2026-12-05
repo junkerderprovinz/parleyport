@@ -1,6 +1,6 @@
 import { type GroupKeys, deriveKeys, memberFromSeed } from './crypto';
 import { domain } from './name';
-import { RelayClient, defaultRelay } from './relay';
+import { RelayClient, type Timers, defaultRelay } from './relay';
 import { type Conflict, type SyncState, SyncEngine } from './engine';
 import type { FileStore, History } from './store';
 
@@ -15,6 +15,7 @@ export interface PeerOptions {
   name: string;
   deployment: string;
   store: FileStore;
+  timers: Timers;
   history?: History;
   state?: SyncState;
   maxFileBytes?: number;
@@ -44,8 +45,8 @@ export class SyncPeer {
   readonly keys: GroupKeys;
   private readonly opts: PeerOptions;
   private lastSync: number | null = null;
-  private pokeTimer: ReturnType<typeof setTimeout> | null = null;
-  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private pokeTimer: unknown = null;
+  private sweepTimer: unknown = null;
   private readonly pulling = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
   private seen = new Set<string>();
@@ -66,6 +67,7 @@ export class SyncPeer {
       keys,
       self,
       identity: { name: opts.name, deployment: opts.deployment },
+      timers: opts.timers,
       serve: (call) => engine.serve({ from: call.from, method: call.method, path: call.path, body: call.body }),
       onChange: () => peer?.siblingsChanged(),
       log: opts.log,
@@ -100,12 +102,12 @@ export class SyncPeer {
     await this.engine.scan();
     void this.engine.pruneHistory().catch((e: unknown) => this.opts.log?.(`history cleanup failed: ${String(e)}`));
     this.relay.start();
-    this.sweepTimer = globalThis.setInterval(() => this.sweep(), this.opts.sweepEvery ?? 60_000);
+    this.sweepTimer = this.opts.timers.setInterval(() => this.sweep(), this.opts.sweepEvery ?? 60_000);
   }
 
   stop(): void {
-    if (this.pokeTimer) globalThis.clearTimeout(this.pokeTimer);
-    if (this.sweepTimer) globalThis.clearInterval(this.sweepTimer);
+    if (this.pokeTimer) this.opts.timers.clearTimeout(this.pokeTimer);
+    if (this.sweepTimer) this.opts.timers.clearInterval(this.sweepTimer);
     this.relay.close();
   }
 
@@ -153,8 +155,8 @@ export class SyncPeer {
   }
 
   private schedulePoke(): void {
-    if (this.pokeTimer) globalThis.clearTimeout(this.pokeTimer);
-    this.pokeTimer = globalThis.setTimeout(() => {
+    if (this.pokeTimer) this.opts.timers.clearTimeout(this.pokeTimer);
+    this.pokeTimer = this.opts.timers.setTimeout(() => {
       this.pokeTimer = null;
       void this.engine.pokeAll();
     }, this.opts.pokeDelay ?? 500);

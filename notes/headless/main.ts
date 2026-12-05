@@ -53,6 +53,7 @@ async function main(): Promise<void> {
     name,
     deployment: 'headless',
     store,
+    timers: { setTimeout, clearTimeout, setInterval, clearInterval },
     history: new FsHistory(join(data, 'history')),
     state,
     onState: (s) => {
