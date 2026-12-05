@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-ParleyPort is a relay for apps that pair their instances. When two of your instances sit on different networks and neither can reach the other, both dial out to ParleyPort and meet there. It passes their messages on without being able to read them, and it runs as one small container that keeps no accounts and stores nothing.
+ParleyPort is a relay for apps that pair their instances. When two of your instances sit on different networks and neither can reach the other, both dial out to ParleyPort and meet there. It passes their messages on without being able to read them, and it runs as one small container that keeps no accounts and stores nothing. It also keeps your Obsidian vault in sync across your devices, see [Obsidian](#6-obsidian).
 </p>
 
 <br>
@@ -29,8 +29,9 @@ ParleyPort is a relay for apps that pair their instances. When two of your insta
 3. [What it looks like](#3-what-it-looks-like)
 4. [What it does](#4-what-it-does)
 5. [Getting started](#5-getting-started)
-6. [For app authors](#6-for-app-authors)
-7. [How AI is used here](#7-how-ai-is-used-here)
+6. [Obsidian](#6-obsidian)
+7. [For app authors](#7-for-app-authors)
+8. [How AI is used here](#8-how-ai-is-used-here)
 
 <br>
 
@@ -181,7 +182,24 @@ ParleyPort runs as a fixed user and cannot write to folders you create yourself.
 
 <br>
 
-<p><a id="6-for-app-authors" href="#6-for-app-authors"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/sections/6-for-app-authors-dark.svg"><img src=".github/assets/sections/6-for-app-authors.svg" alt="6. For app authors" width="100%"></picture></a></p>
+<p><a id="6-obsidian" href="#6-obsidian"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/sections/6-obsidian-dark.svg"><img src=".github/assets/sections/6-obsidian.svg" alt="6. Obsidian" width="100%"></picture></a></p>
+
+ParleyPort for Obsidian keeps your vault on every device in step as soon as you save. Start a group on one device, type its twelve words on the others, and that is all the setup there is. You need no account and no server of your own.
+
+- When two devices changed the same note while apart, ParleyPort merges both versions line by line. Only when both changed the same line do you get the two versions side by side, and nothing is lost.
+- Each device keeps the last fifty versions of every note. "Show versions of this note" lists them, and any one can be put back.
+- It works across networks: at home, on mobile data, behind any router.
+- Chosen folders can stay out of the sync, and the `.obsidian` folder always does, so settings and plugins stay per device.
+
+To install it, search for ParleyPort under **Settings, Community plugins**. Until it is listed there, download `main.js`, `manifest.json` and `styles.css` from the [latest plugin release](https://github.com/junkerderprovinz/parleyport/releases), the one numbered without a v, into `.obsidian/plugins/parleyport/` in your vault, and turn it on.
+
+**Network use:** the plugin connects to a ParleyPort relay on the internet so your devices can find each other. That is the project relay at `parleyport.halleluja.design` unless you switch on "Own relay" and enter yours. Everything is encrypted on your device before it leaves, so the relay cannot read your notes or their names. It can see which devices of a group are online and how much they send. The plugin collects nothing else and needs no account.
+
+[notes/README.md](notes/README.md) explains how the sync works.
+
+<br>
+
+<p><a id="7-for-app-authors" href="#7-for-app-authors"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/sections/7-for-app-authors-dark.svg"><img src=".github/assets/sections/7-for-app-authors.svg" alt="7. For app authors" width="100%"></picture></a></p>
 
 The other half of ParleyPort is the kit, the client side of the protocol in the folder `kit`. An app that pairs its instances imports it and gets the twelve words, the member keys, the relay client, the group that finds its members on the network or over the relay, and the fortress that puts all of a household's apps under one phrase.
 
@@ -203,7 +221,7 @@ sha256sum --check --ignore-missing helpers-sha256sums.txt
 
 <br>
 
-<p><a id="7-how-ai-is-used-here" href="#7-how-ai-is-used-here"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/sections/7-how-ai-is-used-here-dark.svg"><img src=".github/assets/sections/7-how-ai-is-used-here.svg" alt="7. How AI is used here" width="100%"></picture></a></p>
+<p><a id="8-how-ai-is-used-here" href="#8-how-ai-is-used-here"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/sections/8-how-ai-is-used-here-dark.svg"><img src=".github/assets/sections/8-how-ai-is-used-here.svg" alt="8. How AI is used here" width="100%"></picture></a></p>
 
 One knight builds this, and AI is one of the tools I work with, the same way I work with an editor or a compiler. It helps me write code and documentation and it checks my work, and that saves me a good many evenings. It does not make the decisions, though. I read and understand everything before it ships, and if something here breaks, that is on me and not on the tool.
 
