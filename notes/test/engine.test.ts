@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
 import { type Conflict, SyncEngine } from '../src/sync/engine';
 import { MemoryHistory, MemoryStore } from '../src/sync/memoryStore';
@@ -394,6 +394,9 @@ describe('skipped folders', () => {
 describe('version history', () => {
   const texts = async (d: Device, path: string) =>
     Promise.all((await d.engine.versions(path)).map(async (v) => `${fromUtf8((await d.engine.versionData(v.hash))!)} by ${v.by}`));
+  const later = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
 
   it('keeps every version of a note, newest first, with the device that wrote it', async () => {
     const { a, b } = pair();
@@ -417,9 +420,32 @@ describe('version history', () => {
     expect(await texts(a, 'Plan.md')).toEqual(['eins by A', 'zwei by A', 'eins by A']);
   });
 
+  it('groups quick saves of one device into one version after the state before them', async () => {
+    const { a } = pair();
+    await write(a, 'Plan.md', 'eins');
+    later(0.1);
+    await write(a, 'Plan.md', 'zwei');
+    later(0.1);
+    await write(a, 'Plan.md', 'drei');
+    expect(await texts(a, 'Plan.md')).toEqual(['drei by A', 'eins by A']);
+  });
+
+  it('starts a new version after five minutes of saving', async () => {
+    const { a } = pair();
+    await write(a, 'Plan.md', 'Fassung 0');
+    for (let i = 1; i <= 7; i++) {
+      later(1);
+      await write(a, 'Plan.md', `Fassung ${i}`);
+    }
+    expect(await texts(a, 'Plan.md')).toEqual(['Fassung 7 by A', 'Fassung 5 by A', 'Fassung 0 by A']);
+  });
+
   it('keeps fifty versions of a note', async () => {
     const { a } = pair();
-    for (let i = 1; i <= 55; i++) await write(a, 'Plan.md', `Fassung ${i}`);
+    for (let i = 1; i <= 55; i++) {
+      later(10);
+      await write(a, 'Plan.md', `Fassung ${i}`);
+    }
     const versions = await texts(a, 'Plan.md');
     expect(versions).toHaveLength(50);
     expect(versions[0]).toBe('Fassung 55 by A');
@@ -447,7 +473,10 @@ describe('version history', () => {
 
   it('clears out stored versions that nothing refers to any more', async () => {
     const { a } = pair();
-    for (let i = 1; i <= 55; i++) await write(a, 'Plan.md', `Fassung ${i}`);
+    for (let i = 1; i <= 55; i++) {
+      later(10);
+      await write(a, 'Plan.md', `Fassung ${i}`);
+    }
     await write(a, 'Weg.md', 'kurz da');
     await a.store.remove('Weg.md');
     await a.engine.localDeleted('Weg.md');

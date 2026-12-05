@@ -95,6 +95,7 @@ interface Changes {
 const pageSize = 500;
 const keptBases = 10;
 const keptVersions = 50;
+const groupedFor = 5 * 60_000;
 
 export const mergeable = (path: string) => /\.(md|txt)$/i.test(path);
 const isHash = (h: string) => /^[0-9a-f]{64}$/.test(h);
@@ -219,8 +220,11 @@ export class SyncEngine {
   async restore(path: string, hash: string): Promise<void> {
     const data = await this.versionData(hash);
     if (!data) throw new Error(`no stored version ${hash.slice(0, 8)} of ${path}`);
-    await this.opts.store.write(path, data);
-    await this.localChanged(path);
+    await this.locked(async () => {
+      await this.opts.store.write(path, data);
+      await this.remember(path, hash, data, this.opts.name, true);
+      await this.refresh(path);
+    });
   }
 
   /** Drops stored content that no version list and no merge base refers to any more. */
@@ -270,13 +274,19 @@ export class SyncEngine {
     this.changed();
   }
 
-  private async remember(path: string, hash: string, data: Uint8Array, by: string): Promise<void> {
+  // Obsidian saves every few seconds while someone types, so a device's quick saves replace its
+  // newest version instead of each taking a place. The version they started from stays.
+  private async remember(path: string, hash: string, data: Uint8Array, by: string, separate = false): Promise<void> {
     const { history } = this.opts;
     if (!history || !mergeable(path)) return;
     await history.put(hash, data);
     const versions = await history.versions(path);
-    if (versions[0]?.hash === hash) return;
-    await history.setVersions(path, [{ hash, at: Date.now(), by }, ...versions].slice(0, keptVersions));
+    const [newest, before] = versions;
+    if (newest?.hash === hash) return;
+    const at = Date.now();
+    const grouped =
+      !separate && newest?.by === by && before !== undefined && at - newest.at < groupedFor && newest.at - before.at < groupedFor;
+    await history.setVersions(path, [{ hash, at, by }, ...versions.slice(grouped ? 1 : 0)].slice(0, keptVersions));
   }
 
   private async moveVersions(from: string, to: string): Promise<void> {
