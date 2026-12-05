@@ -27,7 +27,7 @@ Devices only meet when they are online at the same time. To bridge the gaps, run
 
 - `src/sync` is the sync itself: keys, the relay client, the engine and its version vectors. It has no Obsidian code, so another notes app can use it as it is.
 - `src/obsidian` is the Obsidian plugin on top of it.
-- `src/headless` is the headless peer, a small Node program with a status page.
+- `headless` is the headless peer, a small Node program with a status page.
 - `interop` is a Go program built from the kit. It writes `test/vectors.json`, the keys, seals and signatures the TypeScript side has to reproduce byte for byte, and joins a test group as a Go member for the live tests.
 
 ## Install the prototype

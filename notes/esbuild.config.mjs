@@ -15,7 +15,7 @@ const ctx = await esbuild.context({
   logLevel: 'info',
 });
 const headless = await esbuild.context({
-  entryPoints: ['src/headless/main.ts'],
+  entryPoints: ['headless/main.ts'],
   bundle: true,
   format: 'esm',
   target: 'node22',

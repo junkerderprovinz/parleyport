@@ -1,8 +1,8 @@
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { utf8 } from '../sync/bytes';
-import { hashOf } from '../sync/engine';
-import type { FileStat, FileStore, History, Version } from '../sync/store';
+import { utf8 } from '../src/sync/bytes';
+import { hashOf } from '../src/sync/engine';
+import type { FileStat, FileStore, History, Version } from '../src/sync/store';
 
 // A plain folder as a vault. Hidden entries stay out, as they do in Obsidian,
 // and a removed file goes to .trash like Obsidian's local trash.

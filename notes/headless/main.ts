@@ -2,10 +2,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';
 import { join } from 'node:path';
-import { fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from '../sync/bytes';
-import { SyncPeer } from '../sync/peer';
-import { phraseToSecret } from '../sync/phrase';
-import type { Conflict, SyncState } from '../sync/engine';
+import { fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from '../src/sync/bytes';
+import { SyncPeer } from '../src/sync/peer';
+import { phraseToSecret } from '../src/sync/phrase';
+import type { Conflict, SyncState } from '../src/sync/engine';
 import { FsHistory, FsStore } from './fsStore';
 import { page } from './page';
 

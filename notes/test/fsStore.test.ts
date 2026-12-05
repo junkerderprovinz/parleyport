@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
-import { FsHistory, FsStore } from '../src/headless/fsStore';
+import { FsHistory, FsStore } from '../headless/fsStore';
 
 const fresh = () => mkdtempSync(join(tmpdir(), 'fsstore-'));
 

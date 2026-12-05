@@ -1,6 +1,6 @@
-import type { PeerStatus } from '../sync/peer';
-import type { Conflict } from '../sync/engine';
-import type { FileStat } from '../sync/store';
+import type { PeerStatus } from '../src/sync/peer';
+import type { Conflict } from '../src/sync/engine';
+import type { FileStat } from '../src/sync/store';
 
 interface View {
   german: boolean;
