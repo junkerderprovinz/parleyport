@@ -1,7 +1,7 @@
 {
   "id": "parleyport",
   "name": "ParleyPort",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "minAppVersion": "1.8.7",
   "description": "Syncs your vault across all your devices. Just simpler and more reliable! End to end encrypted, with no account and no server to set up. Edits made at the same time merge line by line.",
   "author": "Junker der Provinz",
