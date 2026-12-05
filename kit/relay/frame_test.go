@@ -102,20 +102,25 @@ func TestAFrameStopsWhenTheLinkStalls(t *testing.T) {
 }
 
 func TestACallWaitsForAnAnswerThatIsStillArriving(t *testing.T) {
+	// The stall window has to stay well above how long a loaded machine under -race
+	// oversleeps, and the frame keeps arriving for several windows so only its
+	// progress can keep the call alive.
+	const wait, stall = 50 * time.Millisecond, 200 * time.Millisecond
 	c := &Client{}
 	w := newWaiting()
 	c.inbound.Store(reading)
+	c.moved.Store(time.Now().UnixNano())
 	go func() {
-		for range 20 {
+		for start := time.Now(); time.Since(start) < 3*stall; {
 			c.moved.Store(time.Now().UnixNano())
-			time.Sleep(10 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 		c.inbound.Store(handling)
 		time.Sleep(80 * time.Millisecond)
 		w.answer <- ProxyResponse{RequestID: "r1"}
 		c.inbound.Store(idle)
 	}()
-	resp, err := c.await(context.Background(), w, 50*time.Millisecond, 40*time.Millisecond)
+	resp, err := c.await(context.Background(), w, wait, stall)
 	if err != nil || resp.RequestID != "r1" {
 		t.Errorf("got %+v, %v", resp, err)
 	}
