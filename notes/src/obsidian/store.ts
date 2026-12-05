@@ -1,5 +1,5 @@
-import { TFile, type Vault, normalizePath } from 'obsidian';
-import type { FileStat, FileStore } from '../sync/store';
+import { type DataAdapter, TFile, type Vault, normalizePath } from 'obsidian';
+import type { FileStat, FileStore, History } from '../sync/store';
 
 // The vault as the engine sees it. Hidden folders such as .obsidian and .trash
 // stay out, because Vault lists neither. A file deleted by a peer goes to the
@@ -52,5 +52,23 @@ export class VaultStore implements FileStore {
       const folder = parts.slice(0, i).join('/');
       if (!this.vault.getAbstractFileByPath(folder)) await this.vault.createFolder(folder);
     }
+  }
+}
+
+/** Earlier versions of notes in the plugin's folder, outside the vault's files. */
+export class AdapterHistory implements History {
+  constructor(
+    private readonly adapter: DataAdapter,
+    private readonly dir: string,
+  ) {}
+
+  async get(hash: string): Promise<Uint8Array | null> {
+    const path = `${this.dir}/${hash}`;
+    return (await this.adapter.exists(path)) ? new Uint8Array(await this.adapter.readBinary(path)) : null;
+  }
+
+  async put(hash: string, data: Uint8Array): Promise<void> {
+    if (!(await this.adapter.exists(this.dir))) await this.adapter.mkdir(this.dir);
+    await this.adapter.writeBinary(`${this.dir}/${hash}`, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
   }
 }

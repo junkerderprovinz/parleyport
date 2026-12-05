@@ -15,3 +15,9 @@ export interface FileStat {
   size: number;
   mtime: number;
 }
+
+/** Earlier versions of notes by the hash of their content, the common version a merge starts from. */
+export interface History {
+  get(hash: string): Promise<Uint8Array | null>;
+  put(hash: string, data: Uint8Array): Promise<void>;
+}

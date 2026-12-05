@@ -1,7 +1,8 @@
 import { fromUtf8, randomBytes, toHex, utf8 } from './bytes';
 import { sha256 } from './crypto';
 import type { Answer } from './relay';
-import type { FileStat, FileStore } from './store';
+import type { FileStat, FileStore, History } from './store';
+import { merge3 } from './merge3';
 import { type Versions, bump, compare, merge, total } from './versions';
 
 // Every device keeps, per file, the hash of its content and a version vector,
@@ -24,6 +25,8 @@ export interface Entry {
   by: string;
   /** On a deleted entry: where the file went, so a peer can move its copy. */
   renamedTo?: string;
+  /** Hashes of the versions this one grew from, newest first, to find the common version of two edits. */
+  bases?: string[];
 }
 
 export interface SyncState {
@@ -64,6 +67,8 @@ export interface EngineOptions {
   id: string;
   name: string;
   store: FileStore;
+  /** Where earlier versions of notes are kept. Without it, edits made at the same time are never merged. */
+  history?: History;
   transport: Transport;
   state?: SyncState;
   chunkBytes?: number;
@@ -86,6 +91,19 @@ interface Changes {
 }
 
 const pageSize = 500;
+const keptBases = 10;
+
+const mergeable = (path: string) => /\.(md|txt)$/i.test(path);
+const isHash = (h: string) => /^[0-9a-f]{64}$/.test(h);
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+function textOf(data: Uint8Array): string | null {
+  try {
+    return strictUtf8.decode(data);
+  } catch {
+    return null;
+  }
+}
 
 export function newState(): SyncState {
   return { replica: toHex(randomBytes(8)), seq: 0, entries: {}, seen: {}, peers: {} };
@@ -183,14 +201,15 @@ export class SyncEngine {
     }
     if (stat && entry?.hash != null && seen && seen.size === stat.size && seen.mtime === stat.mtime) return;
     const data = await this.opts.store.read(path);
-    this.recordContent(path, data, stat);
+    await this.recordContent(path, data, stat);
   }
 
-  private recordContent(path: string, data: Uint8Array, stat?: FileStat): void {
+  private async recordContent(path: string, data: Uint8Array, stat?: FileStat): Promise<void> {
     const hash = hashOf(data);
     if (stat) this.state.seen[path] = { size: stat.size, mtime: stat.mtime };
     const old = this.state.entries[path];
     if (old?.hash === hash) return;
+    await this.remember(path, hash, data);
     this.state.entries[path] = {
       hash,
       size: data.length,
@@ -198,8 +217,13 @@ export class SyncEngine {
       versions: bump(old?.versions ?? {}, this.state.replica),
       seq: ++this.state.seq,
       by: this.opts.name,
+      bases: old?.hash ? [old.hash, ...(old.bases ?? [])].slice(0, keptBases) : (old?.bases ?? []),
     };
     this.changed();
+  }
+
+  private async remember(path: string, hash: string, data: Uint8Array): Promise<void> {
+    if (mergeable(path)) await this.opts.history?.put(hash, data);
   }
 
   private recordDeleted(path: string, renamedTo?: string): void {
@@ -339,7 +363,7 @@ export class SyncEngine {
     await this.refresh(path);
     const l = this.state.entries[path];
     if (!l) {
-      if (r.hash !== null) await store.write(path, await this.fetch(peer, path, r));
+      if (r.hash !== null) await store.write(path, await this.take(peer, path, r));
       this.adopt(path, r);
       return r.hash !== null;
     }
@@ -349,7 +373,7 @@ export class SyncEngine {
       if (r.hash === null) {
         if (await store.exists(path)) await store.remove(path);
       } else if (r.hash !== l.hash) {
-        await store.write(path, await this.fetch(peer, path, r));
+        await store.write(path, await this.take(peer, path, r));
       }
       this.adopt(path, r);
       return false;
@@ -365,7 +389,7 @@ export class SyncEngine {
       return false;
     }
     if (l.hash === null) {
-      await store.write(path, await this.fetch(peer, path, r));
+      await store.write(path, await this.take(peer, path, r));
       this.adopt(path, r, versions);
       return false;
     }
@@ -379,7 +403,8 @@ export class SyncEngine {
     const remoteWins = total(r.versions) !== total(l.versions) ? total(r.versions) > total(l.versions) : r.hash! < l.hash!;
     const [winner, loser] = remoteWins ? [r, l] : [l, r];
     const copy = conflictPath(path, loser);
-    const remoteData = await this.fetch(peer, path, r);
+    const remoteData = await this.take(peer, path, r);
+    if (await this.merged(path, l, r, remoteData, versions)) return;
     if (remoteWins) {
       const localData = await store.read(path);
       await store.write(copy, localData);
@@ -391,6 +416,48 @@ export class SyncEngine {
     await this.refresh(copy);
     this.log(`conflict in ${path}: kept ${winner.by}'s version, ${loser.by}'s is in ${copy}`);
     this.opts.onConflict?.({ path, copy, kept: winner.by, moved: loser.by });
+  }
+
+  /**
+   * Merges two edits made apart into one version when they changed different
+   * lines. Both devices arrive at the same bytes, so the versions they make
+   * meet as equal and settle.
+   */
+  private async merged(path: string, l: Entry, r: Entry, remoteData: Uint8Array, versions: Versions): Promise<boolean> {
+    const { history, store } = this.opts;
+    if (!history || !mergeable(path)) return false;
+    // Bases come from peers and name files in the history, so only a hash counts.
+    const common = (l.bases ?? []).find((h) => isHash(h) && (r.bases ?? []).includes(h));
+    const base = common ? await history.get(common) : null;
+    if (!base) return false;
+    const [b, ours, theirs] = [base, await store.read(path), remoteData].map(textOf);
+    if (b == null || ours == null || theirs == null) return false;
+    const text = merge3(b, ours, theirs);
+    if (text === null) return false;
+    const data = utf8(text);
+    const hash = hashOf(data);
+    await store.write(path, data);
+    await this.remember(path, hash, data);
+    this.state.entries[path] = {
+      hash,
+      size: data.length,
+      mtime: Date.now(),
+      versions: bump(versions, this.state.replica),
+      seq: ++this.state.seq,
+      by: this.opts.name,
+      bases: [l.hash!, r.hash!].sort(),
+    };
+    delete this.state.seen[path];
+    this.changed();
+    this.log(`merged edits to ${path} from ${l.by} and ${r.by}`);
+    return true;
+  }
+
+  /** Fetches a version from a peer and keeps it for later merges. */
+  private async take(peer: string, path: string, r: Entry): Promise<Uint8Array> {
+    const data = await this.fetch(peer, path, r);
+    await this.remember(path, r.hash!, data);
+    return data;
   }
 
   private async fetch(peer: string, path: string, r: Entry): Promise<Uint8Array> {

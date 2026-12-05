@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
 import { type Conflict, SyncEngine } from '../src/sync/engine';
-import { MemoryStore } from '../src/sync/memoryStore';
+import { MemoryHistory, MemoryStore } from '../src/sync/memoryStore';
 import type { Answer } from '../src/sync/relay';
 
 // Engines linked straight to each other: what one serves is what the other's
@@ -27,6 +27,7 @@ function network() {
       id,
       name: id.toUpperCase(),
       store,
+      history: new MemoryHistory(),
       chunkBytes: opts.chunkBytes,
       transport: {
         peers: () => [...(links.get(id) ?? [])].map((p) => ({ id: p, name: p.toUpperCase() })),
@@ -279,6 +280,81 @@ describe('concurrent edits', () => {
     const all = await Promise.all(b.store.paths().map((p) => text(b, p)));
     expect(all).toContain('von A');
     expect(all).toContain('von B, noch nicht gemeldet');
+  });
+});
+
+describe('concurrent edits to different lines', () => {
+  const week = '# Woche\n\nMontag\nDienstag\nMittwoch\n';
+
+  async function split(path = 'w.md') {
+    const { net, a, b } = pair();
+    await write(a, path, week);
+    await b.engine.pullFrom('a');
+    return { net, a, b };
+  }
+
+  it('merges them into one note on both devices', async () => {
+    const { a, b } = await split();
+    await write(a, 'w.md', week.replace('Montag', 'Montag: Arzt'));
+    await write(b, 'w.md', week.replace('Mittwoch', 'Mittwoch: Kino'));
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    const merged = week.replace('Montag', 'Montag: Arzt').replace('Mittwoch', 'Mittwoch: Kino');
+    expect(await text(a, 'w.md')).toBe(merged);
+    expect(await text(b, 'w.md')).toBe(merged);
+    expect(a.store.paths()).toEqual(['w.md']);
+    expect(b.store.paths()).toEqual(['w.md']);
+    expect([...a.conflicts, ...b.conflicts]).toEqual([]);
+  });
+
+  it('settles when both devices merge at once', async () => {
+    const { a, b } = await split();
+    await write(a, 'w.md', week.replace('Montag', 'Montag: Arzt'));
+    await write(b, 'w.md', week.replace('Mittwoch', 'Mittwoch: Kino'));
+    await Promise.all([a.engine.pullFrom('b'), b.engine.pullFrom('a')]);
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    const seq = a.engine.state.entries['w.md']!.seq;
+    await a.engine.pullFrom('b');
+    expect(a.engine.state.entries['w.md']!.seq).toBe(seq);
+    expect(await text(a, 'w.md')).toBe(await text(b, 'w.md'));
+    expect(a.store.paths()).toEqual(['w.md']);
+  });
+
+  it('merges when one side edited twice in between', async () => {
+    const { a, b } = await split();
+    await write(a, 'w.md', week.replace('Montag', 'Montag: Arzt'));
+    await write(a, 'w.md', week.replace('Montag', 'Montag: Arzt').replace('Dienstag', 'Dienstag: Sport'));
+    await write(b, 'w.md', week.replace('Mittwoch', 'Mittwoch: Kino'));
+    await b.engine.pullFrom('a');
+    await a.engine.pullFrom('b');
+    const merged = '# Woche\n\nMontag: Arzt\nDienstag: Sport\nMittwoch: Kino\n';
+    expect(await text(a, 'w.md')).toBe(merged);
+    expect(await text(b, 'w.md')).toBe(merged);
+  });
+
+  it('merges again after a merge', async () => {
+    const { a, b } = await split();
+    await write(a, 'w.md', week.replace('Montag', 'Montag: Arzt'));
+    await write(b, 'w.md', week.replace('Mittwoch', 'Mittwoch: Kino'));
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    const merged = await text(a, 'w.md');
+    await write(a, 'w.md', merged.replace('# Woche', '# KW 49'));
+    await write(b, 'w.md', merged.replace('Dienstag', 'Dienstag: Sport'));
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    expect(await text(a, 'w.md')).toBe('# KW 49\n\nMontag: Arzt\nDienstag: Sport\nMittwoch: Kino\n');
+    expect(await text(b, 'w.md')).toBe(await text(a, 'w.md'));
+  });
+
+  it('keeps both versions of a file that is not a note', async () => {
+    const { a, b } = await split('w.csv');
+    await write(a, 'w.csv', week.replace('Montag', 'Montag: Arzt'));
+    await write(b, 'w.csv', week.replace('Mittwoch', 'Mittwoch: Kino'));
+    await a.engine.pullFrom('b');
+    await b.engine.pullFrom('a');
+    expect(a.store.paths().filter((p) => p.includes('(conflict'))).toHaveLength(1);
   });
 });
 

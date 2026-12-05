@@ -1,6 +1,6 @@
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import type { FileStat, FileStore } from '../sync/store';
+import type { FileStat, FileStore, History } from '../sync/store';
 
 // A plain folder as a vault. Hidden entries stay out, as they do in Obsidian,
 // and a removed file goes to .trash like Obsidian's local trash.
@@ -65,5 +65,23 @@ export class FsStore implements FileStore {
     } catch {
       return false;
     }
+  }
+}
+
+/** Earlier versions of notes as files named by their hash. */
+export class FsHistory implements History {
+  constructor(private readonly dir: string) {}
+
+  async get(hash: string): Promise<Uint8Array | null> {
+    try {
+      return new Uint8Array(await readFile(join(this.dir, hash)));
+    } catch {
+      return null;
+    }
+  }
+
+  async put(hash: string, data: Uint8Array): Promise<void> {
+    await mkdir(this.dir, { recursive: true });
+    await writeFile(join(this.dir, hash), data);
   }
 }

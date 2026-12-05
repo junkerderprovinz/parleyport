@@ -2,7 +2,7 @@ import { type GroupKeys, deriveKeys, memberFromSeed } from './crypto';
 import { domain } from './name';
 import { RelayClient, defaultRelay } from './relay';
 import { type Conflict, type SyncState, SyncEngine } from './engine';
-import type { FileStore } from './store';
+import type { FileStore, History } from './store';
 
 // One device in the group: the engine, the relay and the timing between them.
 // The Obsidian plugin and the headless peer differ only in the store they hand
@@ -15,6 +15,7 @@ export interface PeerOptions {
   name: string;
   deployment: string;
   store: FileStore;
+  history?: History;
   state?: SyncState;
   maxFileBytes?: number;
   onState?: (state: SyncState) => void;
@@ -71,6 +72,7 @@ export class SyncPeer {
       id: self.id,
       name: opts.name,
       store: opts.store,
+      history: opts.history,
       state: opts.state,
       maxFileBytes: opts.maxFileBytes,
       transport: {

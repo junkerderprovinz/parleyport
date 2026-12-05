@@ -6,7 +6,7 @@ import { fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from '../sync/bytes
 import { SyncPeer } from '../sync/peer';
 import { phraseToSecret } from '../sync/phrase';
 import type { Conflict, SyncState } from '../sync/engine';
-import { FsStore } from './fsStore';
+import { FsHistory, FsStore } from './fsStore';
 import { page } from './page';
 
 // A device without a screen: it keeps a folder in sync and stays online, so
@@ -53,6 +53,7 @@ async function main(): Promise<void> {
     name,
     deployment: 'headless',
     store,
+    history: new FsHistory(join(data, 'history')),
     state,
     onState: (s) => {
       saving ??= setTimeout(() => {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fromUtf8, utf8 } from '../src/sync/bytes';
-import { FsStore } from '../src/headless/fsStore';
+import { FsHistory, FsStore } from '../src/headless/fsStore';
 
 const fresh = () => mkdtempSync(join(tmpdir(), 'fsstore-'));
 
@@ -50,5 +50,17 @@ describe('folder store', () => {
     const s = new FsStore(fresh());
     await expect(s.write('../draußen.md', utf8('x'))).rejects.toThrow();
     await expect(s.read('/etc/passwd')).rejects.toThrow();
+  });
+});
+
+describe('folder history', () => {
+  it('gives back a version by its hash', async () => {
+    const h = new FsHistory(join(fresh(), 'history'));
+    await h.put('ab12', utf8('# Alt'));
+    expect(fromUtf8((await h.get('ab12'))!)).toBe('# Alt');
+  });
+
+  it('has nothing for a hash it never kept', async () => {
+    expect(await new FsHistory(fresh()).get('ab12')).toBeNull();
   });
 });

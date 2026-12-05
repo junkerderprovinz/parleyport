@@ -1,4 +1,4 @@
-import type { FileStat, FileStore } from './store';
+import type { FileStat, FileStore, History } from './store';
 
 export class MemoryStore implements FileStore {
   private readonly files = new Map<string, { data: Uint8Array; mtime: number }>();
@@ -35,5 +35,17 @@ export class MemoryStore implements FileStore {
 
   paths(): string[] {
     return [...this.files.keys()].sort();
+  }
+}
+
+export class MemoryHistory implements History {
+  private readonly blobs = new Map<string, Uint8Array>();
+
+  async get(hash: string): Promise<Uint8Array | null> {
+    return this.blobs.get(hash)?.slice() ?? null;
+  }
+
+  async put(hash: string, data: Uint8Array): Promise<void> {
+    this.blobs.set(hash, data.slice());
   }
 }

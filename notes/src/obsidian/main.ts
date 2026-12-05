@@ -5,7 +5,7 @@ import type { Conflict, SyncState } from '../sync/engine';
 import { ConflictModal } from './conflicts';
 import { t } from './i18n';
 import { SettingsTab } from './settings';
-import { VaultStore } from './store';
+import { AdapterHistory, VaultStore } from './store';
 
 export interface Settings {
   name: string;
@@ -88,6 +88,7 @@ export default class ParleyPortSync extends Plugin {
         name: this.data.settings.name,
         deployment: Platform.isMobile ? 'obsidian-mobile' : 'obsidian-desktop',
         store: new VaultStore(this.app.vault),
+        history: new AdapterHistory(this.app.vault.adapter, `${this.manifest.dir}/history`),
         state,
         maxFileBytes: this.data.settings.maxMB * (1 << 20),
         onState: (s) => this.saveState(s),
