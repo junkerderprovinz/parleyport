@@ -233,10 +233,19 @@ func TestAHandlerThatClosesItsClientAnswersWhileFramesKeepArriving(t *testing.T)
 
 		sealed := sealFor(t, "r1", alphaID, ProxyCall{Method: http.MethodPost, Path: "/api/move"})
 		writeFrame(t, bravo, TypeProxyRequest, ProxyRequest{RequestID: "r1", Target: alphaID, Sealed: sealed})
-		for j := range 200 {
-			writeFrame(t, bravo, TypeProxyRequest, ProxyRequest{RequestID: "x" + strconv.Itoa(j), Target: alphaID, Sealed: []byte("not sealed")})
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+		// The flood goes out while bravo reads, or the relay drops bravo as a
+		// reader whose queue is full before the answer to r1 can reach it.
+		flooded := make(chan struct{})
+		go func() {
+			defer close(flooded)
+			for j := range 200 {
+				frame, err := Encode(TypeProxyRequest, ProxyRequest{RequestID: "x" + strconv.Itoa(j), Target: alphaID, Sealed: []byte("not sealed")})
+				if err != nil || bravo.Write(ctx, websocket.MessageText, frame) != nil {
+					return
+				}
+			}
+		}()
 		for {
 			_, frame, err := bravo.Read(ctx)
 			if err != nil {
@@ -259,6 +268,7 @@ func TestAHandlerThatClosesItsClientAnswersWhileFramesKeepArriving(t *testing.T)
 			break
 		}
 		cancel()
+		<-flooded
 	}
 }
 
