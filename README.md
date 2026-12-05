@@ -195,6 +195,8 @@ To install it, search for ParleyPort under **Settings, Community plugins**. Unti
 
 **Network use:** the plugin connects to a ParleyPort relay on the internet so your devices can find each other. That is the project relay at `parleyport.halleluja.design` unless you switch on "Own relay" and enter yours. Everything is encrypted on your device before it leaves, so the relay cannot read your notes or their names. It can see which devices of a group are online and how much they send. The plugin collects nothing else and needs no account.
 
+**Donations:** the About section at the end of the settings has buttons for Buy Me a Coffee, PayPal and crypto. The crypto button shows my wallet addresses for Bitcoin, Ethereum and a few other coins to copy. Nothing happens unless you click one of them.
+
 [notes/README.md](notes/README.md) explains how the sync works.
 
 <br>
