@@ -52,6 +52,12 @@
   --pp-bitcoin: #a85d00;
 }
 
+.parleyport-settings .pp-block {
+  display: block;
+  padding: 0;
+  border: none;
+}
+
 .parleyport-settings .pp-head {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { type App, Modal, Notice, PluginSettingTab, Setting } from 'obsidian';
+import { type App, Modal, Notice, PluginSettingTab, Setting, type SettingDefinitionItem, requireApiVersion } from 'obsidian';
 import { fromBase64, toBase64 } from '../sync/bytes';
 import { newSecret, phraseToSecret, secretToPhrase } from '../sync/phrase';
 import { CRYPTO_COINS } from './donate';
@@ -24,6 +24,27 @@ async function copy(button: HTMLButtonElement, text: string): Promise<void> {
   window.setTimeout(() => button.setText(label), 1500);
 }
 
+interface Row {
+  name: string;
+  desc?: string;
+  aliases?: string[];
+  searchable?: boolean;
+  visible?: () => boolean;
+  draw: (s: Setting) => void;
+}
+
+interface Section {
+  heading?: string;
+  rows: Row[];
+}
+
+// A row of its own markup, such as the header or the word list, drawn into the setting's element.
+function block(s: Setting, ...cls: string[]): HTMLElement {
+  s.settingEl.empty();
+  s.settingEl.addClass('pp-block', ...cls);
+  return s.settingEl;
+}
+
 export class SettingsTab extends PluginSettingTab {
   private showWords = false;
   private typed = '';
@@ -34,97 +55,29 @@ export class SettingsTab extends PluginSettingTab {
 
   constructor(app: App, private readonly plugin: ParleyPortSync) {
     super(app, plugin);
+    this.containerEl.addClass('parleyport-settings');
+  }
+
+  // Obsidian 1.13 and later build the tab and its search entries from these.
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return this.sections().flatMap(({ heading, rows }): SettingDefinitionItem[] => {
+      const items = rows.map(({ draw, ...row }) => ({ ...row, render: (s: Setting) => draw(s) }));
+      return heading ? [{ type: 'group' as const, heading, items }] : items;
+    });
   }
 
   display(): void {
-    const { containerEl, plugin } = this;
-    const { settings } = plugin.data;
+    const { containerEl } = this;
     containerEl.empty();
-    containerEl.addClass('parleyport-settings');
-    this.shown ||= JSON.stringify(settings);
-
-    this.header(containerEl);
-
-    new Setting(containerEl).setName(t.sectionDevice).setHeading();
-    new Setting(containerEl)
-      .setName(t.settingsName)
-      .setDesc(t.settingsNameHint)
-      .addText((x) =>
-        x.setValue(settings.name).onChange(async (v) => {
-          settings.name = v.trim() || settings.name;
-          await plugin.save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t.pause)
-      .setDesc(t.pauseHint)
-      .addToggle((x) =>
-        x.setValue(settings.paused).onChange(async (v) => {
-          settings.paused = v;
-          await plugin.save();
-          await plugin.connect();
-        }),
-      );
-
-    new Setting(containerEl).setName(t.settingsGroup).setHeading();
-    if (plugin.data.secret) this.inGroup(containerEl);
-    else this.noGroup(containerEl);
-
-    new Setting(containerEl).setName(t.sectionWhat).setHeading();
-    new Setting(containerEl)
-      .setName(t.skip)
-      .setDesc(t.skipHint(this.app.vault.configDir))
-      .setClass('pp-join')
-      .addTextArea((x) =>
-        x.setPlaceholder(t.skipPlaceholder).setValue(settings.skip.join('\n')).onChange(async (v) => {
-          settings.skip = v
-            .split('\n')
-            .map((l) => l.trim().replace(/^\/+|\/+$/g, ''))
-            .filter((l) => l !== '');
-          await plugin.save();
-        }),
-      );
-    new Setting(containerEl)
-      .setName(t.maxSize)
-      .setDesc(t.maxSizeHint)
-      .addText((x) =>
-        x.setValue(String(settings.maxMB)).onChange(async (v) => {
-          const n = Number(v);
-          if (n > 0) settings.maxMB = n;
-          await plugin.save();
-        }),
-      );
-
-    new Setting(containerEl).setName(t.sectionConnection).setHeading();
-    new Setting(containerEl)
-      .setName(t.ownRelay)
-      .setDesc(
-        createFragment((f) => {
-          f.appendText(`${t.ownRelayHint} `);
-          f.createEl('a', { text: t.ownRelaySetup, href: relaySetup, cls: 'pp-inline' });
-        }),
-      )
-      .addToggle((x) =>
-        x.setValue(settings.ownRelay).onChange(async (v) => {
-          settings.ownRelay = v;
-          await plugin.save();
-          this.display();
-        }),
-      );
-    if (settings.ownRelay) {
-      new Setting(containerEl)
-        .setName(t.relayAddress)
-        .setDesc(t.relayAddressHint)
-        .addText((x) =>
-          x.setPlaceholder('wss://relay.example.org').setValue(settings.relayUrl).onChange(async (v) => {
-            settings.relayUrl = v.trim();
-            await plugin.save();
-          }),
-        );
+    for (const { heading, rows } of this.sections()) {
+      if (heading) new Setting(containerEl).setName(heading).setHeading();
+      for (const row of rows) if (row.visible?.() !== false) row.draw(new Setting(containerEl));
     }
+  }
 
-    this.about(containerEl);
-    this.renderStatus();
+  private redraw(): void {
+    if (requireApiVersion('1.13.0')) this.update();
+    else this.display();
   }
 
   hide(): void {
@@ -167,8 +120,148 @@ export class SettingsTab extends PluginSettingTab {
     syncButton.toggle(Boolean(s?.connected));
   }
 
-  private header(el: HTMLElement): void {
-    const head = el.createDiv({ cls: 'pp-head' });
+  private sections(): Section[] {
+    const { plugin } = this;
+    const { settings } = plugin.data;
+    const inGroup = () => Boolean(plugin.data.secret);
+    const noGroup = () => !plugin.data.secret;
+    return [
+      { rows: [{ name: 'ParleyPort', searchable: false, draw: (s) => this.header(s) }] },
+      {
+        heading: t.sectionDevice,
+        rows: [
+          {
+            name: t.settingsName,
+            desc: t.settingsNameHint,
+            draw: (s) =>
+              s
+                .setName(t.settingsName)
+                .setDesc(t.settingsNameHint)
+                .addText((x) =>
+                  x.setValue(settings.name).onChange(async (v) => {
+                    settings.name = v.trim() || settings.name;
+                    await plugin.save();
+                  }),
+                ),
+          },
+          {
+            name: t.pause,
+            desc: t.pauseHint,
+            draw: (s) =>
+              s
+                .setName(t.pause)
+                .setDesc(t.pauseHint)
+                .addToggle((x) =>
+                  x.setValue(settings.paused).onChange(async (v) => {
+                    settings.paused = v;
+                    await plugin.save();
+                    await plugin.connect();
+                  }),
+                ),
+          },
+        ],
+      },
+      {
+        heading: t.settingsGroup,
+        rows: [
+          // One intro row for both states, so the first row of the group is never hidden and Obsidian draws no rule above it.
+          {
+            name: t.settingsGroup,
+            searchable: false,
+            draw: (s) => this.lead(s, inGroup() ? t.settingsGroupIn : t.settingsGroupNone),
+          },
+          { name: t.newGroup, desc: t.newGroupHint, visible: noGroup, draw: (s) => this.newGroup(s) },
+          { name: t.join, desc: t.joinHint, visible: noGroup, draw: (s) => this.join(s) },
+          { name: t.wordsTitle, desc: t.wordsWarning, visible: inGroup, draw: (s) => this.wordsToggle(s) },
+          { name: t.copyWords, searchable: false, visible: () => inGroup() && this.showWords, draw: (s) => this.words(s) },
+          { name: t.leave, desc: t.leaveHint, visible: inGroup, draw: (s) => this.leave(s) },
+        ],
+      },
+      {
+        heading: t.sectionWhat,
+        rows: [
+          {
+            name: t.skip,
+            desc: t.skipHint(this.app.vault.configDir),
+            draw: (s) =>
+              s
+                .setName(t.skip)
+                .setDesc(t.skipHint(this.app.vault.configDir))
+                .setClass('pp-join')
+                .addTextArea((x) =>
+                  x.setPlaceholder(t.skipPlaceholder).setValue(settings.skip.join('\n')).onChange(async (v) => {
+                    settings.skip = v
+                      .split('\n')
+                      .map((l) => l.trim().replace(/^\/+|\/+$/g, ''))
+                      .filter((l) => l !== '');
+                    await plugin.save();
+                  }),
+                ),
+          },
+          {
+            name: t.maxSize,
+            desc: t.maxSizeHint,
+            draw: (s) =>
+              s
+                .setName(t.maxSize)
+                .setDesc(t.maxSizeHint)
+                .addText((x) =>
+                  x.setValue(String(settings.maxMB)).onChange(async (v) => {
+                    const n = Number(v);
+                    if (n > 0) settings.maxMB = n;
+                    await plugin.save();
+                  }),
+                ),
+          },
+        ],
+      },
+      {
+        heading: t.sectionConnection,
+        rows: [
+          {
+            name: t.ownRelay,
+            desc: t.ownRelayHint,
+            draw: (s) =>
+              s
+                .setName(t.ownRelay)
+                .setDesc(
+                  createFragment((f) => {
+                    f.appendText(`${t.ownRelayHint} `);
+                    f.createEl('a', { text: t.ownRelaySetup, href: relaySetup, cls: 'pp-inline' });
+                  }),
+                )
+                .addToggle((x) =>
+                  x.setValue(settings.ownRelay).onChange(async (v) => {
+                    settings.ownRelay = v;
+                    await plugin.save();
+                    this.redraw();
+                  }),
+                ),
+          },
+          {
+            name: t.relayAddress,
+            desc: t.relayAddressHint,
+            visible: () => settings.ownRelay,
+            draw: (s) =>
+              s
+                .setName(t.relayAddress)
+                .setDesc(t.relayAddressHint)
+                .addText((x) =>
+                  x.setPlaceholder('wss://relay.example.org').setValue(settings.relayUrl).onChange(async (v) => {
+                    settings.relayUrl = v.trim();
+                    await plugin.save();
+                  }),
+                ),
+          },
+        ],
+      },
+      { rows: [{ name: t.aboutTitle, desc: t.aboutBody, aliases: ['donate', 'coffee', 'PayPal', 'crypto'], draw: (s) => this.about(s) }] },
+    ];
+  }
+
+  private header(s: Setting): void {
+    this.shown ||= JSON.stringify(this.plugin.data.settings);
+    const head = block(s, 'pp-head');
     head.createDiv({ cls: 'pp-logo' }).append(svg(LOGO_SVG));
     const title = head.createDiv({ cls: 'pp-title' });
     const name = title.createDiv({ cls: 'pp-name', text: 'ParleyPort ' });
@@ -179,22 +272,27 @@ export class SettingsTab extends PluginSettingTab {
     this.pill = box.createSpan({ cls: 'pp-status', attr: { role: 'status' } });
     this.syncButton = box.createEl('button', { text: t.syncNow });
     this.syncButton.onclick = () => this.plugin.peer?.sweep();
+    this.renderStatus();
   }
 
-  private noGroup(el: HTMLElement): void {
-    el.createEl('p', { text: t.settingsGroupNone, cls: 'pp-lead' });
-    new Setting(el)
-      .setName(t.newGroup)
+  private lead(s: Setting, text: string): void {
+    block(s).createEl('p', { text, cls: 'pp-lead' });
+  }
+
+  private newGroup(s: Setting): void {
+    s.setName(t.newGroup)
       .setDesc(t.newGroupHint)
       .addButton((b) =>
         b.setButtonText(t.newGroupButton).setCta().onClick(async () => {
           await this.joinWith(newSecret().secret);
           this.showWords = true;
-          this.display();
+          this.redraw();
         }),
       );
-    new Setting(el)
-      .setName(t.join)
+  }
+
+  private join(s: Setting): void {
+    s.setName(t.join)
       .setDesc(t.joinHint)
       .setClass('pp-join')
       .addTextArea((x) => x.setPlaceholder('abandon ability able …').onChange((v) => (this.typed = v)))
@@ -208,33 +306,37 @@ export class SettingsTab extends PluginSettingTab {
             return;
           }
           await this.joinWith(secret);
-          this.display();
+          this.redraw();
         }),
       );
   }
 
-  private inGroup(el: HTMLElement): void {
-    const { plugin } = this;
-    el.createEl('p', { text: t.settingsGroupIn, cls: 'pp-lead' });
-    new Setting(el)
-      .setName(t.wordsTitle)
+  private wordsToggle(s: Setting): void {
+    s.setName(t.wordsTitle)
       .setDesc(t.wordsWarning)
       .addButton((b) => {
         b.setButtonText(this.showWords ? t.hideWords : t.showWords).onClick(() => {
           this.showWords = !this.showWords;
-          this.display();
+          this.redraw();
         });
         b.buttonEl.setAttr('aria-expanded', String(this.showWords));
       });
-    if (this.showWords && plugin.data.secret) {
-      const phrase = secretToPhrase(fromBase64(plugin.data.secret));
-      const list = el.createEl('ol', { cls: 'pp-words' });
-      for (const word of phrase.split(' ')) list.createEl('li', { text: word });
-      const button = el.createDiv({ cls: 'pp-words-actions' }).createEl('button', { text: t.copyWords });
-      button.onclick = () => void copy(button, phrase);
-    }
-    new Setting(el)
-      .setName(t.leave)
+  }
+
+  private words(s: Setting): void {
+    const secret = this.plugin.data.secret;
+    if (!secret) return;
+    const el = block(s);
+    const phrase = secretToPhrase(fromBase64(secret));
+    const list = el.createEl('ol', { cls: 'pp-words' });
+    for (const word of phrase.split(' ')) list.createEl('li', { text: word });
+    const button = el.createDiv({ cls: 'pp-words-actions' }).createEl('button', { text: t.copyWords });
+    button.onclick = () => void copy(button, phrase);
+  }
+
+  private leave(s: Setting): void {
+    const { plugin } = this;
+    s.setName(t.leave)
       .setDesc(t.leaveHint)
       .addButton((b) =>
         b.setButtonText(t.leaveButton).setWarning().onClick(async () => {
@@ -243,13 +345,13 @@ export class SettingsTab extends PluginSettingTab {
           await plugin.forgetState();
           await plugin.connect();
           this.showWords = false;
-          this.display();
+          this.redraw();
         }),
       );
   }
 
-  private about(el: HTMLElement): void {
-    const card = el.createEl('section', { cls: 'pp-about' });
+  private about(s: Setting): void {
+    const card = block(s, 'pp-about');
     new Setting(card).setName(t.aboutTitle).setHeading();
     card.createEl('p', { text: t.aboutBody });
     card.createEl('p', { text: t.aboutCoffee });
