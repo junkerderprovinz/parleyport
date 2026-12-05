@@ -9,8 +9,12 @@ import { AdapterHistory, VaultStore } from './store';
 
 export interface Settings {
   name: string;
+  ownRelay: boolean;
   relayUrl: string;
   maxMB: number;
+  paused: boolean;
+  /** Folders that stay on this device, without slashes at either end. */
+  skip: string[];
 }
 
 interface Data {
@@ -24,19 +28,30 @@ export default class ParleyPortSync extends Plugin {
   data!: Data;
   peer: SyncPeer | null = null;
   private statusEl: HTMLElement | null = null;
+  private tab: SettingsTab | null = null;
   private readonly statePath = () => `${this.manifest.dir}/state.json`;
 
   async onload(): Promise<void> {
     const saved = (await this.loadData()) as Partial<Data> | null;
     this.data = {
-      settings: { name: Platform.isMobile ? 'Phone' : 'Desktop', relayUrl: '', maxMB: 100, ...saved?.settings },
+      settings: {
+        name: Platform.isMobile ? 'Phone' : 'Desktop',
+        // Saved settings without the switch: an address means an own relay.
+        ownRelay: Boolean(saved?.settings?.relayUrl),
+        relayUrl: '',
+        maxMB: 100,
+        paused: false,
+        skip: [],
+        ...saved?.settings,
+      },
       seed: saved?.seed ?? toBase64(randomBytes(32)),
       secret: saved?.secret,
       conflicts: saved?.conflicts ?? [],
     };
     await this.saveData(this.data);
 
-    this.addSettingTab(new SettingsTab(this.app, this));
+    this.tab = new SettingsTab(this.app, this);
+    this.addSettingTab(this.tab);
     this.statusEl = this.addStatusBarItem();
     this.statusEl.addClass('mod-clickable');
     this.statusEl.onClickEvent(() => this.openStatus());
@@ -78,19 +93,21 @@ export default class ParleyPortSync extends Plugin {
   async connect(): Promise<void> {
     this.peer?.stop();
     this.peer = null;
-    if (this.data.secret) {
+    const { settings } = this.data;
+    if (this.data.secret && !settings.paused) {
       let state: SyncState | undefined;
       if (await this.app.vault.adapter.exists(this.statePath())) state = JSON.parse(await this.app.vault.adapter.read(this.statePath())) as SyncState;
       this.peer = await SyncPeer.create({
-        relayUrl: this.data.settings.relayUrl,
+        relayUrl: settings.ownRelay ? settings.relayUrl : '',
         secret: fromBase64(this.data.secret),
         seed: fromBase64(this.data.seed),
-        name: this.data.settings.name,
+        name: settings.name,
         deployment: Platform.isMobile ? 'obsidian-mobile' : 'obsidian-desktop',
         store: new VaultStore(this.app.vault),
         history: new AdapterHistory(this.app.vault.adapter, `${this.manifest.dir}/history`),
         state,
-        maxFileBytes: this.data.settings.maxMB * (1 << 20),
+        maxFileBytes: settings.maxMB * (1 << 20),
+        skip: (path) => settings.skip.some((f) => path === f || path.startsWith(`${f}/`)),
         onState: (s) => this.saveState(s),
         onConflict: (c) => void this.conflict(c),
         onResolved: (copy) => void this.resolved(copy),
@@ -124,9 +141,10 @@ export default class ParleyPortSync extends Plugin {
   }
 
   renderStatus(): void {
+    this.tab?.renderStatus();
     if (!this.statusEl) return;
     const s = this.peer?.status();
-    let text = !s ? t.statusOff : !s.connected ? t.statusAway : s.peers.length === 0 ? t.statusAlone : t.statusPeers(s.peers.length);
+    let text = this.data.secret && this.data.settings.paused ? t.statusPaused : !s ? t.statusOff : !s.connected ? t.statusAway : s.peers.length === 0 ? t.statusAlone : t.statusPeers(s.peers.length);
     if (this.data.conflicts.length) text += t.statusConflicts(this.data.conflicts.length);
     this.statusEl.setText(text);
   }

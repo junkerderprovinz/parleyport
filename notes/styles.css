@@ -9,11 +9,6 @@
   color: var(--text-muted);
 }
 
-.parleyport-words {
-  font-family: var(--font-monospace);
-  user-select: text;
-}
-
 .parleyport-conflicts {
   width: min(1100px, 95vw);
 }
@@ -43,4 +38,363 @@
   padding: var(--size-4-3);
   border-radius: var(--radius-m);
   font-size: var(--font-smaller);
+}
+
+.theme-dark {
+  --pp-coffee: #ffdd00;
+  --pp-paypal: #4fb5f0;
+  --pp-bitcoin: #f7931a;
+}
+
+.theme-light {
+  --pp-coffee: #8a6d00;
+  --pp-paypal: #003087;
+  --pp-bitcoin: #a85d00;
+}
+
+.parleyport-settings .pp-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-4);
+  padding-bottom: var(--size-4-6);
+}
+
+.parleyport-settings .pp-logo {
+  width: 64px;
+  height: 64px;
+  flex: none;
+}
+
+.parleyport-settings .pp-logo svg {
+  width: 100%;
+  height: 100%;
+}
+
+.parleyport-settings .pp-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.parleyport-settings .pp-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-large);
+  font-weight: var(--font-semibold);
+  line-height: 1.2;
+}
+
+.parleyport-settings .pp-version {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.parleyport-settings .pp-claim {
+  margin-top: var(--size-4-1);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.parleyport-settings .pp-meta {
+  margin-top: 6px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.parleyport-settings .pp-statusbox {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--size-4-2);
+}
+
+.parleyport-settings .pp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  background: color-mix(in srgb, var(--pp-dot) 13%, transparent);
+  color: var(--text-normal);
+  --pp-dot: var(--text-faint);
+}
+
+.parleyport-settings .pp-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pp-dot);
+}
+
+.parleyport-settings .pp-status[data-state="online"] {
+  --pp-dot: var(--color-green);
+}
+
+.parleyport-settings .pp-status[data-state="offline"] {
+  --pp-dot: var(--color-orange);
+}
+
+.parleyport-settings .pp-lead,
+.parleyport-crypto .pp-lead {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  line-height: 1.5;
+  margin: 0 0 var(--size-4-2);
+}
+
+.parleyport-settings .pp-join {
+  align-items: flex-start;
+}
+
+.parleyport-settings .pp-join textarea {
+  width: 300px;
+  height: 64px;
+  resize: vertical;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.parleyport-settings .pp-inline {
+  white-space: nowrap;
+}
+
+.parleyport-settings .pp-words {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 18px;
+  counter-reset: w;
+  margin: 0 0 var(--size-4-2);
+  padding: var(--size-4-3) var(--size-4-4);
+  list-style: none;
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+}
+
+.parleyport-settings .pp-words li {
+  counter-increment: w;
+  user-select: all;
+}
+
+.parleyport-settings .pp-words li::before {
+  content: counter(w) ".";
+  display: inline-block;
+  min-width: 2.2ch;
+  margin-right: 6px;
+  color: var(--text-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.parleyport-settings .pp-words-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-bottom: var(--size-4-3);
+}
+
+.parleyport-settings .pp-about {
+  margin-top: var(--size-4-8);
+  padding: var(--size-4-6);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-l);
+}
+
+.parleyport-settings .pp-about h3 {
+  margin: 0 0 var(--size-4-2);
+  padding: 0;
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+}
+
+.parleyport-settings .pp-about p {
+  margin: 0 0 var(--size-4-3);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.parleyport-settings .pp-about .pp-links {
+  margin: var(--size-4-4) 0 0;
+  font-size: var(--font-ui-smaller);
+}
+
+.parleyport-settings .pp-about a,
+.parleyport-settings .pp-inline {
+  color: var(--interactive-accent);
+  text-decoration: none;
+}
+
+.parleyport-settings .pp-about a:hover,
+.parleyport-settings .pp-inline:hover {
+  text-decoration: underline;
+}
+
+/* The donate buttons of every app of the family, 160 by 46.6 px, in px because
+   Obsidian's rem is smaller than the web's. The mark keeps its brand colour at
+   rest and the button fills with it under the pointer. */
+.parleyport-settings .pp-give {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-3);
+}
+
+.parleyport-settings .pp-give button {
+  position: relative;
+  width: 160px;
+  height: 46.6px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--background-modifier-border);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.parleyport-settings .pp-give .mark {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 32px;
+  height: 25px;
+  translate: 0 -50%;
+  display: flex;
+  justify-content: center;
+}
+
+.parleyport-settings .pp-give .mark svg {
+  height: 100%;
+  width: auto;
+  overflow: visible;
+}
+
+.parleyport-settings .pp-give .art {
+  position: absolute;
+  inset: 0;
+}
+
+.parleyport-settings .pp-give .art svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.parleyport-settings .pp-give .text {
+  position: absolute;
+  inset: 0 10px 0 53px;
+  display: flex;
+  align-items: center;
+}
+
+.parleyport-settings .pp-give .name {
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+
+.parleyport-settings .pp-give .paypal .mark {
+  color: var(--pp-paypal);
+}
+
+.parleyport-settings .pp-give .bitcoin .mark {
+  color: var(--pp-bitcoin);
+}
+
+@media (hover: hover) {
+  .parleyport-settings .pp-give button:hover {
+    box-shadow: none;
+  }
+
+  .parleyport-settings .pp-give .coffee:hover {
+    background: #ffdd00;
+    color: #0d0c22;
+    --pp-mark-ink: #0d0c22;
+  }
+
+  .parleyport-settings .pp-give .paypal:hover {
+    background: #003087;
+    color: #fff;
+  }
+
+  .parleyport-settings .pp-give .paypal:hover .mark {
+    color: #fff;
+  }
+
+  .parleyport-settings .pp-give .bitcoin:hover {
+    background: #f7931a;
+    color: #161616;
+  }
+
+  .parleyport-settings .pp-give .bitcoin:hover .mark {
+    color: #161616;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .parleyport-settings .pp-give button {
+    transition: none;
+  }
+}
+
+.parleyport-crypto .pp-address {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin: var(--size-4-3) 0 var(--size-4-2);
+}
+
+.parleyport-crypto .pp-address code {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--size-4-2) var(--size-4-3);
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* On a phone the tab fills the screen. */
+.is-phone .parleyport-settings .pp-head {
+  flex-wrap: wrap;
+}
+
+.is-phone .parleyport-settings .pp-logo {
+  width: 48px;
+  height: 48px;
+}
+
+.is-phone .parleyport-settings .pp-title {
+  flex: 1 1 0;
+}
+
+.is-phone .parleyport-settings .pp-statusbox {
+  order: 3;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.is-phone .parleyport-settings .pp-join textarea {
+  width: 100%;
+}
+
+.is-phone .parleyport-settings .pp-words {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.is-phone .parleyport-settings .pp-give {
+  flex-direction: column;
 }
