@@ -571,7 +571,7 @@ func TestComponentsListsYggdrasilAndAgeWithoutAMembership(t *testing.T) {
 		t.Errorf("components -json = %s", out)
 	}
 	code, out, _ = cli(t, "", "components", "-lang", "de")
-	if code != 0 || !strings.Contains(out, "Yggdrasil") || !strings.Contains(out, "eigenes Relay") {
+	if code != 0 || !strings.Contains(out, "Yggdrasil") || !strings.Contains(out, "Projekt-Relay") {
 		t.Errorf("components -lang de: %d %q", code, out)
 	}
 }

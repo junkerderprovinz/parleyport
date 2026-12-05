@@ -36,8 +36,8 @@ var known = []struct {
 		License:    "LGPL-3.0 with a linking exception",
 		LicenseURL: "https://github.com/junkerderprovinz/parleyport/blob/main/kit/ygg/LICENSE.yggdrasil-go",
 		Hint: map[string]string{
-			"en": "Used when devices connect directly through your own relay.",
-			"de": "Wird genutzt, wenn Geräte über dein eigenes Relay direkt verbunden werden.",
+			"en": "Connects a group's devices directly where the network allows, on the project relay and on your own.",
+			"de": "Verbindet die Geräte einer Gruppe direkt, wo das Netz es zulässt, am Projekt-Relay und an deinem eigenen.",
 		},
 	}},
 	{"filippo.io/age", Component{
