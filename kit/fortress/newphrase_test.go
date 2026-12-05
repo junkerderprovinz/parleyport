@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -330,4 +331,31 @@ func seenOn(c *relay.Client, id string) bool {
 		}
 	}
 	return false
+}
+
+func TestAMemberThatLeavesWhileItIsAskedHoldsUpNoNewcomer(t *testing.T) {
+	url := relayServer(t)
+	a := open(t, "alpha", "alpha-1", setup{relay: url})
+	b := open(t, "bravo", "bravo-1", setup{relay: url})
+	meet(t, a, b)
+	haveMet(t, a, b)
+	// bravo leaves as alpha asks it about the phrase, so its answer comes
+	// from a member alpha no longer keeps.
+	var asked atomic.Bool
+	leave := func() {
+		asked.Store(true)
+		b.f.Leave()
+		waitFor(t, "alpha to drop bravo", func() bool { _, ok := memberOf(a.f, b.id); return !ok })
+	}
+	b.beforeDirect.Store(&leave)
+
+	start := time.Now()
+	a.f.mayJoin(ctx(t), identity(t, "delta-1").ID())
+	took := time.Since(start)
+	if !asked.Load() {
+		t.Fatal("alpha never asked bravo")
+	}
+	if took > askTimeout {
+		t.Errorf("letting a newcomer in took %s, longer than asking the members may", took)
+	}
 }

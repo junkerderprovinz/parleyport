@@ -102,6 +102,8 @@ type node struct {
 	// loseKeptAnswer drops the answer to the next direct call that has the
 	// app keep a secret, after the app kept it.
 	loseKeptAnswer atomic.Bool
+	// beforeDirect runs once before the next direct call is served.
+	beforeDirect atomic.Pointer[func()]
 
 	mu      sync.Mutex
 	dropped []string
@@ -170,6 +172,9 @@ func open(t *testing.T, app, name string, s setup) *node {
 	n := &node{name: name, app: app, id: identity(t, name).ID(), store: &memStore{}, pairStore: &memStore{}}
 	n.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f := n.current.Load(); f != nil && r.URL.Path == group.DirectPath {
+			if run := n.beforeDirect.Swap(nil); run != nil {
+				(*run)()
+			}
 			if !n.loseKeptAnswer.Load() {
 				f.DirectHandler().ServeHTTP(w, r)
 				return

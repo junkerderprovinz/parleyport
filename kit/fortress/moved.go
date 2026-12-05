@@ -200,6 +200,12 @@ func (f *Fortress) mayJoin(ctx context.Context, id string) bool {
 	case <-ctx.Done():
 		return false
 	}
+	f.mu.Lock()
+	polled := f.polled[id]
+	f.mu.Unlock()
+	if polled {
+		return true
+	}
 	select {
 	case f.asking <- struct{}{}:
 		defer func() { <-f.asking }()
@@ -225,6 +231,12 @@ func (f *Fortress) mayJoin(ctx context.Context, id string) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
+	f.mu.Lock()
+	f.polled = map[string]bool{}
+	for _, other := range ids {
+		f.polled[other] = true
+	}
+	f.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, other := range ids {
 		wg.Go(func() { f.describe(ctx, other, started) })
@@ -232,6 +244,7 @@ func (f *Fortress) mayJoin(ctx context.Context, id string) bool {
 	wg.Wait()
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.polled = nil
 	if !f.shutSince.IsZero() {
 		return false
 	}

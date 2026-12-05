@@ -400,6 +400,9 @@ type Fortress struct {
 	// said so.
 	shutSince time.Time
 	asked     time.Time
+	// polled are the members the running round asks. Each answer passes
+	// through mayJoin again, while the round still holds asking.
+	polled map[string]bool
 
 	ctx       context.Context
 	cancel    context.CancelFunc
