@@ -57,12 +57,12 @@ func TestAHardPortTakesTheLinkOnTheProbeThePeerMeets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	r := <-got
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	defer r.c.Close()
+	defer func() { _ = r.c.Close() }()
 	if r.c.LocalAddr().String() != probe.String() {
 		t.Errorf("link on %v, want the probe %v", r.c.LocalAddr(), probe)
 	}
@@ -86,12 +86,12 @@ func TestAHardDialerDialsFromTheProbeThePeerReached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	r := <-got
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	defer r.c.Close()
+	defer func() { _ = r.c.Close() }()
 	if r.c.LocalAddr().String() != probe.String() {
 		t.Errorf("link on %v, want the probe %v", r.c.LocalAddr(), probe)
 	}
@@ -152,8 +152,8 @@ func TestAHardDialerMetOnTwoProbesKeepsOneLink(t *testing.T) {
 		if _, err := io.ReadFull(r.c, make([]byte, 1)); err != nil {
 			t.Fatalf("the two sides hold different links: %v", err)
 		}
-		c.Close()
-		r.c.Close()
+		_ = c.Close()
+		_ = r.c.Close()
 		cancel()
 	}
 }
