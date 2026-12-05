@@ -398,3 +398,68 @@
 .is-phone .parleyport-settings .pp-give {
   flex-direction: column;
 }
+
+.parleyport-versions {
+  width: min(1000px, 95vw);
+}
+
+.parleyport-versions-layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: var(--size-4-4);
+  min-height: 0;
+}
+
+.parleyport-version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 55vh;
+  overflow: auto;
+}
+
+.parleyport-versions .parleyport-version {
+  display: block;
+  height: auto;
+  padding: var(--size-4-2) var(--size-4-3);
+  text-align: left;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.parleyport-versions .parleyport-version:hover {
+  background: var(--background-modifier-hover);
+}
+
+.parleyport-versions .parleyport-version.is-active {
+  background: var(--background-modifier-active-hover);
+}
+
+.parleyport-version-time {
+  font-size: var(--font-ui-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.parleyport-version-by {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.parleyport-version-pane {
+  min-width: 0;
+}
+
+.parleyport-version-pane .parleyport-text {
+  max-height: 55vh;
+  margin: 0;
+}
+
+.is-phone .parleyport-versions-layout {
+  grid-template-columns: 1fr;
+}
+
+.is-phone .parleyport-version-list {
+  max-height: 30vh;
+}

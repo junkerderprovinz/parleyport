@@ -1,11 +1,13 @@
 import { Modal, Notice, Platform, Plugin, TFile, debounce } from 'obsidian';
 import { fromBase64, randomBytes, toBase64 } from '../sync/bytes';
+import { mergeable } from '../sync/engine';
 import { SyncPeer } from '../sync/peer';
 import type { Conflict, SyncState } from '../sync/engine';
 import { ConflictModal } from './conflicts';
 import { t } from './i18n';
 import { SettingsTab } from './settings';
 import { AdapterHistory, VaultStore } from './store';
+import { VersionsModal } from './versions';
 
 export interface Settings {
   name: string;
@@ -59,6 +61,27 @@ export default class ParleyPortSync extends Plugin {
     this.addCommand({ id: 'sync-now', name: t.syncNow, callback: () => this.peer?.sweep() });
     this.addCommand({ id: 'show-conflicts', name: t.showConflicts, callback: () => this.openConflicts() });
     this.addCommand({ id: 'show-status', name: t.showStatus, callback: () => this.openStatus() });
+    this.addCommand({
+      id: 'show-versions',
+      name: t.showVersions,
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || !mergeable(file.path)) return false;
+        if (!checking) new VersionsModal(this, file).open();
+        return true;
+      },
+    });
+    this.registerEvent(
+      this.app.workspace.on('file-menu', (menu, file) => {
+        if (!(file instanceof TFile) || !mergeable(file.path)) return;
+        menu.addItem((item) =>
+          item
+            .setTitle(t.showVersions)
+            .setIcon('history')
+            .onClick(() => new VersionsModal(this, file).open()),
+        );
+      }),
+    );
 
     // A phone puts Obsidian to sleep in the background and the relay socket with it.
     this.registerDomEvent(document, 'visibilitychange', () => {
