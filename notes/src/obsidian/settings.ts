@@ -2,6 +2,7 @@ import { type App, Modal, Notice, PluginSettingTab, Setting, type SettingDefinit
 import { fromBase64, toBase64 } from '../sync/bytes';
 import { newSecret, phraseToSecret, secretToPhrase } from '../sync/phrase';
 import { CRYPTO_COINS } from './donate';
+import { qrPath } from './qr';
 import { t } from './i18n';
 import type ParleyPortSync from './main';
 import { BITCOIN_SVG, COFFEE_SVG, LOGO_SVG, PAYPAL_SVG } from './marks';
@@ -413,6 +414,14 @@ class CryptoModal extends Modal {
         this.render();
       });
     });
+    // Black on white in every theme, because many wallet scanners cannot read an inverted code.
+    const { path, extent } = qrPath(this.network.address);
+    const qr = contentEl.createSvg('svg', {
+      cls: 'pp-qr',
+      attr: { viewBox: `0 0 ${extent} ${extent}`, 'shape-rendering': 'crispEdges', 'aria-hidden': 'true' },
+    });
+    qr.createSvg('rect', { attr: { width: extent, height: extent, fill: '#ffffff' } });
+    qr.createSvg('path', { attr: { d: path, fill: '#000000' } });
     const row = contentEl.createDiv({ cls: 'pp-address' });
     row.createEl('code', { text: this.network.address });
     const button = row.createEl('button', { text: t.copyWords, cls: 'mod-cta' });

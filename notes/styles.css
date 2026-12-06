@@ -357,6 +357,14 @@
   }
 }
 
+.parleyport-crypto .pp-qr {
+  display: block;
+  width: 8rem;
+  height: 8rem;
+  margin: var(--size-4-3) auto 0;
+  border-radius: var(--radius-s);
+}
+
 .parleyport-crypto .pp-address {
   display: flex;
   align-items: center;
