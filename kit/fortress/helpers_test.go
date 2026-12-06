@@ -171,7 +171,19 @@ func open(t *testing.T, app, name string, s setup) *node {
 	t.Helper()
 	n := &node{name: name, app: app, id: identity(t, name).ID(), store: &memStore{}, pairStore: &memStore{}}
 	n.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if f := n.current.Load(); f != nil && r.URL.Path == group.DirectPath {
+		if r.URL.Path == group.DirectPath {
+			// Open announces before it returns, so a member can call before
+			// current is set. A real listener holds that call in its backlog,
+			// while a 404 would mark this node down for minutes.
+			f := n.current.Load()
+			for f == nil {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(time.Millisecond):
+				}
+				f = n.current.Load()
+			}
 			if run := n.beforeDirect.Swap(nil); run != nil {
 				(*run)()
 			}
