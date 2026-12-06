@@ -2,11 +2,12 @@ name: Release
 
 # A vX.Y.Z tag builds the image for amd64 and arm64, boots both, pushes the
 # exact version to GHCR and Docker Hub, creates the GitHub release from
-# .github/release-notes/<tag>.md with cmd/fortress and cmd/notify for both
-# arches attached, and only then moves latest, X.Y and X, so
-# `docker pull ...:latest` never names a version without a release. The
-# Obsidian plugin follows as a second release X.Y.Z, so manifest.json and
-# versions.json have to carry the number before the tag goes on.
+# .github/release-notes/<tag>.md and only then moves latest, X.Y and X, so
+# `docker pull ...:latest` never names a version without a release. The one
+# release per version sits on the tag X.Y.Z without the v and carries
+# cmd/fortress and cmd/notify for both arches and the Obsidian plugin, so
+# manifest.json and versions.json have to carry the number before the tag
+# goes on.
 
 on:
   push:
@@ -189,52 +190,33 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Obsidian downloads the plugin from the release whose tag is the manifest
+  # version without the v. Go only reads the vX.Y.Z tag itself, so that tag
+  # gets no release of its own.
   release:
     needs: [image, helpers]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: helpers
-          path: dist
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
-        with:
-          tag_name: ${{ github.ref_name }}
-          body_path: .github/release-notes/${{ github.ref_name }}.md
-          make_latest: true
-          files: |
-            dist/fortress-linux-amd64
-            dist/fortress-linux-arm64
-            dist/notify-linux-amd64
-            dist/notify-linux-arm64
-            dist/helpers-sha256sums.txt
-
-  # Obsidian's catalog looks for a release whose tag is the manifest version
-  # without the v, with the three plugin files attached.
-  plugin:
-    needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       id-token: write
       attestations: write
-    defaults:
-      run:
-        working-directory: notes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: helpers
+          path: dist
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: notes/package-lock.json
-      - run: npm ci
-      - run: npm run build
+      - name: Build the Obsidian plugin
+        working-directory: notes
+        run: |
+          npm ci
+          npm run build
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -246,11 +228,16 @@ jobs:
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           tag_name: ${{ steps.v.outputs.version }}
-          name: ${{ steps.v.outputs.version }} for Obsidian
+          name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          body: The ParleyPort plugin for Obsidian, built from ${{ github.ref_name }}.
-          make_latest: false
+          body_path: .github/release-notes/${{ github.ref_name }}.md
+          make_latest: true
           files: |
+            dist/fortress-linux-amd64
+            dist/fortress-linux-arm64
+            dist/notify-linux-amd64
+            dist/notify-linux-arm64
+            dist/helpers-sha256sums.txt
             notes/main.js
             notes/manifest.json
             notes/styles.css
