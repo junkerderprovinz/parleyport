@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -149,6 +150,27 @@ func TestABridgeEndsAtTheDailyLimitOfItsKey(t *testing.T) {
 	if c, err := bravo.Bridge(ctx, newToken(t), false); err == nil {
 		_ = c.Close()
 		t.Error("a key past its daily limit opened another bridge")
+	}
+}
+
+func TestAKeyTurnedAwayAtItsDailyLimitOpensNoBridgeForTheRestOfTheDay(t *testing.T) {
+	s := New()
+	// Room for a few pieces and part of the next, as a real day ends.
+	s.BridgeLimits = BridgeLimits{Daily: 1<<20 + 1000}
+	alpha, bravo := twoMembers(t, bridgeRelayOn(t, s))
+	served, calling := bridged(t, alpha, bravo, newToken(t))
+	go func() { _, _ = calling.Write(make([]byte, 2<<20)) }()
+	_, _ = io.Copy(io.Discard, served)
+
+	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+	defer cancel()
+	c, err := bravo.Bridge(ctx, newToken(t), false)
+	if err == nil {
+		_ = c.Close()
+		t.Fatal("a key turned away at its daily limit opened another bridge with the rest of the day's room")
+	}
+	if !strings.Contains(err.Error(), errBridgeLimit.Error()) {
+		t.Errorf("the next bridge failed with %v, want the relay to name its limit", err)
 	}
 }
 

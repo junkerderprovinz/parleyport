@@ -163,13 +163,21 @@ func (b *bridges) leave(key string) {
 }
 
 // carry books n bytes for key and returns what to wait on first, or an error
-// once they would go past a limit.
+// once they would go past a limit. A limit that turned bytes away counts as
+// reached, so the next bridge is refused as it opens, where both ends read
+// why, instead of failing on its first large piece with room left for small
+// ones.
 func (b *bridges) carry(key string, n int, l BridgeLimits) (*rate.Limiter, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.roll(time.Now())
 	u := b.useOf(key, l)
-	if l.Daily > 0 && u.bytes+int64(n) > l.Daily || l.Monthly > 0 && b.monthly+int64(n) > l.Monthly {
+	if l.Daily > 0 && u.bytes+int64(n) > l.Daily {
+		u.bytes = l.Daily
+		return nil, errBridgeLimit
+	}
+	if l.Monthly > 0 && b.monthly+int64(n) > l.Monthly {
+		b.monthly = l.Monthly
 		return nil, errBridgeLimit
 	}
 	u.bytes += int64(n)
