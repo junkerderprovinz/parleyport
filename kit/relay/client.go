@@ -134,6 +134,7 @@ type Client struct {
 	// older holds the announces on the key that open under the frame key
 	// but carry an id no member of this protocol goes by.
 	older   map[string]Announce
+	usage   Usage
 	pending map[string]*waiting
 	started bool
 	closing bool
@@ -283,6 +284,23 @@ func (c *Client) Connected() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.conn != nil
+}
+
+// Usage reports what the relay's bridges carried for this key today and the
+// most they carry a day, as the relay last said. It is false while the relay
+// has said nothing, as one without a daily limit never does.
+func (c *Client) Usage() (Usage, bool) {
+	c.mu.Lock()
+	use := c.usage
+	c.mu.Unlock()
+	if use.Daily <= 0 {
+		return Usage{}, false
+	}
+	// The relay counts from nothing at midnight UTC without saying so.
+	if today := time.Now().UTC().Format(time.DateOnly); use.Day < today {
+		use.Day, use.Used = today, 0
+	}
+	return use, true
 }
 
 func (c *Client) noteOlder(a Announce) {
@@ -667,6 +685,14 @@ func (c *Client) handle(ctx context.Context, conn *websocket.Conn, frame []byte)
 			return
 		}
 		c.deliver(resp)
+	case TypeUsage:
+		var use Usage
+		if env.Into(&use) != nil || use.Daily <= 0 || use.Used < 0 {
+			return
+		}
+		c.mu.Lock()
+		c.usage = use
+		c.mu.Unlock()
 	case TypeProxyRequest:
 		var req ProxyRequest
 		if env.intoStrict(&req) != nil || req.RequestID == "" {

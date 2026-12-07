@@ -772,6 +772,15 @@ func (g *Group) RelayConnected() bool {
 	return g.client != nil && g.client.Connected()
 }
 
+// RelayUsage reports what the relay's bridges carried for this group today
+// and its daily limit, false when the relay names no such limit.
+func (g *Group) RelayUsage() (relay.Usage, bool) {
+	if g.client == nil {
+		return relay.Usage{}, false
+	}
+	return g.client.Usage()
+}
+
 // Members lists every member this instance can call now or knows from before,
 // this one excluded, sorted by name.
 func (g *Group) Members() []Member {

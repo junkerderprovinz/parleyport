@@ -44,6 +44,9 @@ const (
 	TypeProxyRequest = "proxy-request"
 	// TypeProxyResponse carries that call's answer, matched by request id.
 	TypeProxyResponse = "proxy-response"
+	// TypeUsage is sent by the relay only, and only by one with a daily
+	// limit: what the bridges of this key carried today.
+	TypeUsage = "usage"
 )
 
 // Envelope is every frame on the socket: a type and that type's payload.
@@ -258,6 +261,14 @@ func FitAddress(address string) string {
 type Presence struct {
 	InstanceID string `json:"instanceId"`
 	Online     bool   `json:"online"`
+}
+
+// Usage is what the bridges of one key carried on Day, a UTC date, against
+// Daily, the most the relay lets them carry that day.
+type Usage struct {
+	Day   string `json:"day"`
+	Used  int64  `json:"used"`
+	Daily int64  `json:"daily"`
 }
 
 // ProxyRequest is the wire form of one call: the two fields the relay routes

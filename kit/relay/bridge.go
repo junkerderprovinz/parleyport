@@ -47,6 +47,10 @@ const (
 	maxBridgesPerKey = 8
 )
 
+// usageEvery is how often the members of a key hear what its bridges carried
+// while they carry. A bridge that ends tells them at once.
+const usageEvery = 10 * time.Second
+
 // bridgeReady is the text message the relay sends both ends once they are
 // joined. Everything after it is the members' own.
 const bridgeReady = "bridged"
@@ -93,6 +97,9 @@ type bridgeEnd struct {
 type keyUse struct {
 	bytes int64
 	rate  *rate.Limiter
+	// told is what the members last heard of bytes, and toldAt when.
+	told   int64
+	toldAt time.Time
 }
 
 func newBridges() *bridges {
@@ -170,6 +177,41 @@ func (b *bridges) carry(key string, n int, l BridgeLimits) (*rate.Limiter, error
 	return u.rate, nil
 }
 
+// today is what key's bridges carried today, against the daily limit, or
+// false without one.
+func (b *bridges) today(key string, l BridgeLimits) (Usage, bool) {
+	if l.Daily <= 0 {
+		return Usage{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.roll(time.Now())
+	use := Usage{Day: b.day, Daily: l.Daily}
+	if u := b.used[key]; u != nil {
+		use.Used = u.bytes
+	}
+	return use, true
+}
+
+// unheard is the day's use of key when its members have not heard it yet,
+// once every has passed since they last did or at once when settled. A relay
+// without a daily limit has nothing to tell.
+func (b *bridges) unheard(key string, l BridgeLimits, every time.Duration, settled bool) (Usage, bool) {
+	if l.Daily <= 0 {
+		return Usage{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now()
+	b.roll(now)
+	u := b.useOf(key, l)
+	if u.bytes == u.told || !settled && now.Sub(u.toldAt) < every {
+		return Usage{}, false
+	}
+	u.told, u.toldAt = u.bytes, now
+	return Usage{Day: b.day, Used: u.bytes, Daily: l.Daily}, true
+}
+
 // meet joins end to its other half under id, or leaves it waiting there.
 func (b *bridges) meet(id [32]byte, end *bridgeEnd) *bridgeEnd {
 	b.mu.Lock()
@@ -193,6 +235,32 @@ func (b *bridges) forget(id [32]byte, end *bridgeEnd) bool {
 		return true
 	}
 	return false
+}
+
+// tellUsage sends the members on key what its bridges carried today, if they
+// have not heard it yet. A member whose queue is full misses it and hears the
+// next.
+func (s *Server) tellUsage(key string, settled bool) {
+	use, ok := s.bridges.unheard(key, s.BridgeLimits, s.usageEvery, settled)
+	if !ok {
+		return
+	}
+	frame := frameOf(TypeUsage, use)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, cl := range s.keys[key] {
+		select {
+		case cl.send <- frame:
+		default:
+		}
+	}
+}
+
+// leaveBridge counts a bridge end of key off and tells the members what the
+// bridge carried.
+func (s *Server) leaveBridge(key string) {
+	s.bridges.leave(key)
+	s.tellUsage(key, true)
 }
 
 // members reports whether anyone is connected on key, which is what makes it
@@ -231,7 +299,7 @@ func (s *Server) ServeBridge(w http.ResponseWriter, r *http.Request) {
 		_ = c.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
-	defer s.bridges.leave(hello.Key)
+	defer s.leaveBridge(hello.Key)
 	c.SetReadLimit(bridgeMessage + 1<<10)
 
 	id := sha256.Sum256(append([]byte(hello.Key+"\x00"), hello.Token...))
@@ -289,6 +357,7 @@ func (s *Server) pump(ctx context.Context, key string, from, to *websocket.Conn)
 			_ = from.Close(websocket.StatusPolicyViolation, err.Error())
 			return
 		}
+		s.tellUsage(key, false)
 		if limiter != nil {
 			if err := limiter.WaitN(ctx, len(data)); err != nil {
 				return

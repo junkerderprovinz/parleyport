@@ -199,7 +199,7 @@ func (s *Server) ServeYggdrasil(w http.ResponseWriter, r *http.Request) {
 		_ = c.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
-	defer s.bridges.leave(hello.Key)
+	defer s.leaveBridge(hello.Key)
 	node, err := s.joinHub(hello.Key)
 	if err != nil {
 		_ = c.Close(websocket.StatusTryAgainLater, err.Error())
@@ -262,6 +262,7 @@ func (c *meteredConn) Read(p []byte) (int, error) {
 			_ = c.Close()
 			return n, lerr
 		}
+		c.server.tellUsage(c.key, false)
 		if limiter != nil {
 			if werr := limiter.WaitN(c.ctx, n); werr != nil {
 				return n, werr

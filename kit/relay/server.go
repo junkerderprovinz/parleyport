@@ -151,7 +151,7 @@ type Server struct {
 	bridges *bridges
 	ygg     yggHubs
 
-	bridgeWait, bridgeIdle, yggIdle time.Duration
+	bridgeWait, bridgeIdle, yggIdle, usageEvery time.Duration
 }
 
 // New returns an empty relay that admits every key. Set Admit to narrow it.
@@ -167,6 +167,7 @@ func New() *Server {
 		bridgeWait: bridgeWait,
 		bridgeIdle: bridgeIdle,
 		yggIdle:    yggIdle,
+		usageEvery: usageEvery,
 	}
 }
 
@@ -279,6 +280,7 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 		refused:  make(chan []byte, refusedDepth),
 		quit:     make(chan struct{}),
 	}
+	use, limited := s.bridges.today(key, s.BridgeLimits)
 
 	s.mu.Lock()
 	if _, ok := s.clients[c]; ok {
@@ -334,6 +336,9 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 	arrival := frameOf(TypeAnnounce, a)
 	for _, sib := range siblings {
 		full = offer(full, sib, arrival)
+	}
+	if limited {
+		full = offer(full, cl, frameOf(TypeUsage, use))
 	}
 	s.mu.Unlock()
 
