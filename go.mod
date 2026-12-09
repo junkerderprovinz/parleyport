@@ -2,25 +2,25 @@ module github.com/junkerderprovinz/parleyport
 
 go 1.26.10
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	filippo.io/age v1.4.0
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/huin/goupnp v1.3.1
 	github.com/junkerderprovinz/yggdrasil-go v0.5.16-0.20261205173846-3dd8905ccb0d
-	github.com/junkerderprovinz/yggstack v0.0.0-20261205174214-d93c1f39d1b9
+	github.com/junkerderprovinz/yggstack v0.0.0-20261206141924-14bd043dd51f
 	github.com/mochi-mqtt/server/v2 v2.7.9
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/quic-go/quic-go v0.66.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.uber.org/goleak v1.3.0
 	golang.org/x/crypto v0.60.0
 	golang.org/x/mod v0.43.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/time v0.16.0
 	gopkg.in/yaml.v3 v3.0.1
