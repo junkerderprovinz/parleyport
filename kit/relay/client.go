@@ -380,9 +380,10 @@ func (c *Client) Proxy(ctx context.Context, target, method, path string, body []
 	frame := frameOf(TypeProxyRequest, ProxyRequest{RequestID: id, Target: target, Sealed: sealed, Framing: framingParts})
 	// The frame goes out even when the caller gives up: a write cut off
 	// halfway closes the socket that every other call shares, and sendFrame
-	// stops on a link that takes nothing anyway.
+	// stops on a link that takes nothing anyway. A frame that did not get out
+	// in full reached nobody, so the call counts as away.
 	if err := sendFrame(context.WithoutCancel(ctx), conn, frame, writeTimeout); err != nil {
-		return nil, http.StatusBadGateway, fmt.Errorf("relay: %w", err)
+		return nil, http.StatusBadGateway, fmt.Errorf("relay: %w (%w)", err, ErrAway)
 	}
 
 	resp, err := c.await(ctx, w, proxyTimeout, writeTimeout)
