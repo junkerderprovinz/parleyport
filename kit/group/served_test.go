@@ -172,6 +172,30 @@ func TestMembersHangUpOnARelayNobodyServesAnyMore(t *testing.T) {
 	waitFor(t, "bravo to hang up", following(b, ""))
 }
 
+func TestMembersHearTheLastWordOfAMemberThatChangesItsRelayQuickly(t *testing.T) {
+	configured := switchableRelay(t)
+	served := switchableRelay(t)
+	a, b, s := trio(t, setup{relay: configured.url})
+	for range 20 {
+		serve(s, served.url)
+		time.Sleep(time.Millisecond)
+		serve(s, "")
+		time.Sleep(time.Millisecond)
+	}
+	serve(s, served.url)
+	waitFor(t, "alpha to follow", following(a, served.url))
+	waitFor(t, "bravo to follow", following(b, served.url))
+	for range 20 {
+		serve(s, "")
+		time.Sleep(time.Millisecond)
+		serve(s, served.url)
+		time.Sleep(time.Millisecond)
+	}
+	serve(s, "")
+	waitFor(t, "alpha to hang up", following(a, ""))
+	waitFor(t, "bravo to hang up", following(b, ""))
+}
+
 func TestMembersHangUpWhenTheServingMemberOpensWithoutARelay(t *testing.T) {
 	configured := switchableRelay(t)
 	served := switchableRelay(t)

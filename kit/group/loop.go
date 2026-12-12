@@ -136,8 +136,11 @@ func (g *Group) greet(ctx context.Context, now time.Time) {
 				}
 				g.noteWide(id, h.Ygg)
 			}
+			// A relay changed while the call was out is still news to id.
 			g.mu.Lock()
-			g.servedAsked[id] = now
+			if g.info.ServedRelay == served {
+				g.servedAsked[id] = now
+			}
 			g.mu.Unlock()
 			g.noteServed(id, h.Relay)
 		})
