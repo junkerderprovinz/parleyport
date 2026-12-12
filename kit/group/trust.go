@@ -718,6 +718,10 @@ const (
 	opLeave   = "leave"
 )
 
+// passTries is how often a decision is sent to one instance before the roster
+// is left to carry it.
+const passTries = 3
+
 // decision is an approval, a removal or a leave passed from one instance to
 // another.
 type decision struct {
@@ -730,8 +734,9 @@ type decision struct {
 	Sig []byte `json:"sig,omitempty"`
 }
 
-// passOn tells every instance in to of d in the background. One that misses it
-// catches up from the roster later.
+// passOn tells every instance in to of d in the background. A decision does
+// the same however often it arrives, so one cut off on the way goes again.
+// One that still misses it catches up from the roster later.
 func (g *Group) passOn(d decision, to []string) {
 	body, err := json.Marshal(d)
 	if err != nil {
@@ -746,7 +751,17 @@ func (g *Group) passOn(d decision, to []string) {
 			defer g.passing.Done()
 			ctx, cancel := context.WithTimeout(g.ctx, callTimeout)
 			defer cancel()
-			_, _, _ = g.Call(ctx, id, http.MethodPost, decisionPath, body)
+			for range passTries {
+				_, _, err := g.Call(ctx, id, http.MethodPost, decisionPath, body)
+				if err == nil || errors.As(err, new(*relay.UntrustedAnswer)) {
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(reconnectRetry):
+				}
+			}
 		}()
 	}
 }
