@@ -22,6 +22,10 @@
 // instance sealed for that instance alone, and Previous, which carries who
 // was approved or taken out over to it.
 //
+// An instance that serves a relay for its group names it in Self.ServedRelay,
+// and the approved members dial it beside their own relay and call over it
+// first.
+//
 // A fortress opens a second Group under its own domain with the same phrase,
 // next to the app's own. Previous carries an app's pairing over to that
 // phrase, and OnRemove keeps a removal in step between the two.
@@ -82,6 +86,10 @@ type Self struct {
 	// such as an address on Yggdrasil. Members learn it over the relay, while
 	// those on the same network keep to DirectURL.
 	WideURL string
+	// ServedRelay is the address of the relay this instance serves for its
+	// group, which the approved members dial beside their own. Empty serves
+	// none.
+	ServedRelay string
 }
 
 // Store keeps a group's state under the app's seal: who is approved, who was
@@ -223,6 +231,8 @@ type Member struct {
 	// approval there.
 	Awaiting bool
 	LastSeen time.Time
+	// ServedRelay is the relay an approved instance said it serves.
+	ServedRelay string
 	// Met is when it first signed a call or an answer here under the
 	// group's phrase, zero for a member that came over from Previous and has
 	// not done so since.
@@ -306,6 +316,11 @@ type Group struct {
 	kick       chan struct{}
 	stirred    chan struct{}
 	removed    sync.Once
+	follows    atomic.Pointer[followed]
+	followMu   sync.Mutex
+	unfollowed bool
+	configured string
+	groupKey   string
 	// left is set once this instance left the group. The members turn it
 	// away as one taken out from then on, and that refusal is no removal.
 	left atomic.Bool
@@ -342,6 +357,10 @@ type Group struct {
 	synced     map[string]time.Time
 	arrived    map[string]time.Time
 	swept      time.Time
+	// served is the relay each instance said it serves, and servedAsked
+	// when each approved instance last told.
+	served      map[string]string
+	servedAsked map[string]time.Time
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -390,6 +409,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 	}
 	cfg.Self.Name = relay.ClipName(cfg.Self.Name)
 	cfg.Self.Address = relay.FitAddress(cfg.Self.Address)
+	cfg.Self.ServedRelay = strings.TrimSpace(cfg.Self.ServedRelay)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Group{
@@ -446,6 +466,9 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		greeted:     map[string]time.Time{},
 		synced:      map[string]time.Time{},
 		arrived:     map[string]time.Time{},
+		served:      map[string]string{},
+		servedAsked: map[string]time.Time{},
+		groupKey:    groupKey,
 		ctx:         ctx,
 		cancel:      cancel,
 	}
@@ -466,7 +489,8 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 	}
 	url, err := relayURL(cfg)
 	if err == nil && url != "" {
-		g.client, err = g.dial(cfg, url, groupKey)
+		g.configured = url
+		g.client, err = g.dial(url, g.handle)
 	}
 	if err != nil {
 		cancel()
@@ -506,17 +530,18 @@ func relayURL(cfg Config) (string, error) {
 	return "", fmt.Errorf("group: unknown relay mode %q", cfg.Relay)
 }
 
-func (g *Group) dial(cfg Config, url, groupKey string) (*relay.Client, error) {
-	id := cfg.Identity
+func (g *Group) dial(url string, serve relay.ProxyHandler) (*relay.Client, error) {
+	id := g.identity
+	self := g.selfInfo()
 	return relay.NewClient(relay.ClientOptions{
 		URL:        url,
-		Key:        groupKey,
+		Key:        g.groupKey,
 		FrameKey:   g.frameKey,
 		Signing:    g.signing,
-		Self:       relay.Announce{Name: cfg.Self.Name, Deployment: cfg.Self.Deployment, Address: cfg.Self.Address},
+		Self:       relay.Announce{Name: self.Name, Deployment: self.Deployment, Address: self.Address},
 		Identity:   &id,
 		Trusts:     g.trustsAnswer,
-		Serve:      g.handle,
+		Serve:      serve,
 		OnChange:   g.poke,
 		Recipients: g.recipients,
 	})
@@ -562,6 +587,7 @@ func (g *Group) Close() error {
 		if g.client != nil {
 			_ = g.client.Close()
 		}
+		g.unfollow()
 		if g.lan != nil {
 			g.lan.SetSelf(lan.Peer{}, nil)
 			g.lan.SetAccept(nil)
@@ -629,26 +655,35 @@ func (g *Group) watch(listed string) {
 // member is online.
 func (g *Group) digest() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "relay %t %q\n", g.RelayConnected(), g.Older())
+	url, connected := g.Following()
+	fmt.Fprintf(&b, "relay %t %q %q %t\n", g.RelayConnected(), g.Older(), url, connected)
 	for _, m := range g.Members() {
-		fmt.Fprintf(&b, "%s %s %s %q %q %t %t %t\n", m.ID, m.Kind, m.State, m.Name, m.Deployment, m.Direct, m.Relay, m.Awaiting)
+		fmt.Fprintf(&b, "%s %s %s %q %q %t %t %t %q\n", m.ID, m.Kind, m.State, m.Name, m.Deployment, m.Direct, m.Relay, m.Awaiting, m.ServedRelay)
 	}
 	return b.String()
 }
 
 // SetSelf changes what the other members see of this instance, such as when
 // its owner renames it. It goes out on the network at once, and the relay
-// connection is made again with it, so members there see it leave and come
-// back.
+// connections are made again with it, so members there see it leave and come
+// back. A changed ServedRelay is told to every approved instance in reach.
 func (g *Group) SetSelf(s Self) {
 	s.Name = relay.ClipName(s.Name)
 	s.Address = relay.FitAddress(s.Address)
+	s.ServedRelay = strings.TrimSpace(s.ServedRelay)
 	g.mu.Lock()
+	moved := g.info.ServedRelay != s.ServedRelay
 	g.info = s
+	if moved {
+		clear(g.servedAsked)
+	}
 	g.mu.Unlock()
 	g.announce()
-	if g.client != nil {
-		g.client.SetSelf(relay.Announce{Name: s.Name, Deployment: s.Deployment, Address: s.Address})
+	for _, c := range g.relays() {
+		c.SetSelf(relay.Announce{Name: s.Name, Deployment: s.Deployment, Address: s.Address})
+	}
+	if moved {
+		g.poke()
 	}
 }
 
@@ -810,8 +845,8 @@ func (g *Group) look(now time.Time) map[string]*Member {
 		peers = g.lan.Members()
 	}
 	var sibs []relay.Announce
-	if g.client != nil {
-		sibs = g.client.Siblings()
+	for _, c := range g.relays() {
+		sibs = append(sibs, c.Siblings()...)
 	}
 
 	g.mu.Lock()
@@ -854,6 +889,9 @@ func (g *Group) look(now time.Time) map[string]*Member {
 	for id, rec := range g.st.Members {
 		m := get(id, rec.Kind)
 		m.Key, m.State, m.Met = rec.Key, rec.state(), rec.Met
+		if rec.Approved {
+			m.ServedRelay = g.served[id]
+		}
 		if m.Online() {
 			if rec.seenAs(m, now) {
 				g.st.Members[id] = rec
@@ -926,11 +964,19 @@ type hello struct {
 	Address    string `json:"address,omitempty"`
 	// Ygg is where the member takes calls over Yggdrasil.
 	Ygg string `json:"ygg,omitempty"`
+	// Relay is the relay the member serves for the group.
+	Relay string `json:"relay,omitempty"`
 }
 
-func (g *Group) hello() []byte {
+// hello is what this instance tells about itself, with the relay it serves
+// for a caller it approved.
+func (g *Group) hello(approved bool) []byte {
 	info := g.selfInfo()
-	b, _ := json.Marshal(hello{ID: g.self, Name: info.Name, Deployment: info.Deployment, URL: cmp.Or(info.WideURL, g.directURL()), Address: info.Address, Ygg: g.wideURL()})
+	h := hello{ID: g.self, Name: info.Name, Deployment: info.Deployment, URL: cmp.Or(info.WideURL, g.directURL()), Address: info.Address, Ygg: g.wideURL()}
+	if approved {
+		h.Relay = info.ServedRelay
+	}
+	b, _ := json.Marshal(h)
 	return b
 }
 

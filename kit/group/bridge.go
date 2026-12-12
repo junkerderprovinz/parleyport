@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"sync"
+
+	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
 
 // A member reachable through the relay alone takes streams and uploads over
@@ -27,8 +29,16 @@ const (
 )
 
 // bridgeTo opens a bridge to member id and returns a client whose every
-// request goes across it, once.
+// request goes across it, once. The bridge is at the relay the call asking
+// for it goes over, where the member opens its end.
 func (g *Group) bridgeTo(ctx context.Context, id string) (*http.Client, error) {
+	via := g.client
+	if on := g.relaysTo(id); len(on) > 0 {
+		via = on[0]
+	}
+	if via == nil {
+		return nil, errNoRoute
+	}
 	token := make([]byte, 32)
 	_, _ = rand.Read(token)
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -39,10 +49,10 @@ func (g *Group) bridgeTo(ctx context.Context, id string) (*http.Client, error) {
 	}
 	got := make(chan opened, 1)
 	go func() {
-		c, err := g.client.Bridge(ctx, token, false)
+		c, err := via.Bridge(ctx, token, false)
 		got <- opened{c, err}
 	}()
-	status, body, err := g.Call(ctx, id, http.MethodPost, bridgePath, token)
+	status, body, err := g.callOn(ctx, via, id, http.MethodPost, bridgePath, token)
 	if err == nil && status != http.StatusOK {
 		err = fmt.Errorf("%s answered the bridge with HTTP %d: %s", id, status, body)
 	}
@@ -74,12 +84,12 @@ func (g *Group) bridgeTo(ctx context.Context, id string) (*http.Client, error) {
 }
 
 // serveBridge opens the serving end of the bridge a member asked for with
-// token and answers the direct call that comes across it.
-func (g *Group) serveBridge(token []byte) (int, []byte) {
+// token at relay via and answers the direct call that comes across it.
+func (g *Group) serveBridge(via *relay.Client, token []byte) (int, []byte) {
 	if len(token) != 32 {
 		return http.StatusBadRequest, nil
 	}
-	if g.client == nil || g.stream == nil && g.upload == nil {
+	if via == nil || g.stream == nil && g.upload == nil {
 		return http.StatusNotFound, nil
 	}
 	select {
@@ -90,7 +100,7 @@ func (g *Group) serveBridge(token []byte) (int, []byte) {
 	g.wg.Go(func() {
 		defer func() { <-g.bridging }()
 		ctx, cancel := context.WithTimeout(g.ctx, callTimeout)
-		c, err := g.client.Bridge(ctx, token, true)
+		c, err := via.Bridge(ctx, token, true)
 		cancel()
 		if err != nil {
 			return

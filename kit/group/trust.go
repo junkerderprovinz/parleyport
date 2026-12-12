@@ -326,7 +326,7 @@ func (g *Group) handle(ctx context.Context, call relay.ProxyCall) (int, []byte) 
 	}
 	defer release()
 	if strings.HasPrefix(call.Path, internalPrefix) {
-		return g.internal(caller, call)
+		return g.internal(ctx, caller, call)
 	}
 	return g.serveApp(context.WithValue(ctx, callerKey{}, caller), call)
 }
@@ -608,6 +608,8 @@ func (g *Group) Approve(id string) error {
 	}
 	g.mu.Unlock()
 	g.passOn(decision{Op: opApprove, ID: id, Kind: rec.Kind, Key: rec.Key}, g.instancesOnline(id))
+	// Greeted at once, it tells the relay it serves.
+	g.poke()
 	return nil
 }
 
@@ -765,15 +767,18 @@ func (g *Group) enterPassing() bool {
 // internal answers the routes the group serves itself. Only an approved
 // instance decides who else is in the group or reads who is, and in a group
 // for the vouched alone nobody does, since Vouch decides that elsewhere.
-func (g *Group) internal(caller Caller, call relay.ProxyCall) (int, []byte) {
+func (g *Group) internal(ctx context.Context, caller Caller, call relay.ProxyCall) (int, []byte) {
 	instance := caller.Kind == member.KindInstance && !g.vouchedOnly
 	switch {
 	case call.Path == helloPath:
 		var in probeIntro
 		if caller.Kind == member.KindInstance && json.Unmarshal(call.Body, &in) == nil {
 			g.noteWide(caller.ID, in.Ygg)
+			if in.Relay != nil {
+				g.noteServed(caller.ID, *in.Relay)
+			}
 		}
-		return http.StatusOK, g.hello()
+		return http.StatusOK, g.hello(true)
 	case call.Path == decisionPath && call.Method == http.MethodPost && instance:
 		var d decision
 		if json.Unmarshal(call.Body, &d) != nil {
@@ -791,7 +796,7 @@ func (g *Group) internal(caller Caller, call relay.ProxyCall) (int, []byte) {
 	case call.Path == punchPath && call.Method == http.MethodPost && caller.Kind == member.KindInstance:
 		return g.answerPunch(caller.ID, call.Body)
 	case call.Path == bridgePath && call.Method == http.MethodPost:
-		return g.serveBridge(call.Body)
+		return g.serveBridge(g.arrivedOn(ctx), call.Body)
 	case strings.HasPrefix(call.Path, streamPrefix):
 		return http.StatusMisdirectedRequest, relay.RefusalBody("streamDirectOnly", "a stream goes only directly on the local network, never through the relay")
 	case strings.HasPrefix(call.Path, uploadPrefix):
