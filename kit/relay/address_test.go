@@ -45,6 +45,25 @@ func TestConnectURL(t *testing.T) {
 	}
 }
 
+func TestSameRelay(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://relay.example.com", "wss://relay.example.com/relay/connect", true},
+		{"https://Relay.Example.com/", "https://relay.example.com", true},
+		{"http://192.168.20.30:8760", "http://192.168.20.30:8761", false},
+		{"https://example.com/alpha", "https://example.com/bravo", false},
+		{"", "", false},
+		{"relay.example.com", "relay.example.com", false},
+	}
+	for _, tc := range tests {
+		if got := SameRelay(tc.a, tc.b); got != tc.want {
+			t.Errorf("SameRelay(%q, %q) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
 // TestRelayHost: the relay a hello's proof names.
 func TestRelayHost(t *testing.T) {
 	tests := []struct {
