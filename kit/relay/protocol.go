@@ -264,7 +264,7 @@ type Presence struct {
 }
 
 // Usage is what the bridges of one key carried on Day, a UTC date, against
-// Daily, the most the relay lets them carry that day.
+// Daily, the most the relay lets them carry that day, 0 for no limit.
 type Usage struct {
 	Day   string `json:"day"`
 	Used  int64  `json:"used"`

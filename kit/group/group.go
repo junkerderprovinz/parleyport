@@ -808,7 +808,7 @@ func (g *Group) RelayConnected() bool {
 }
 
 // RelayUsage reports what the relay's bridges carried for this group today
-// and its daily limit, false when the relay names no such limit.
+// and its daily limit, 0 for none, false while the relay has said nothing.
 func (g *Group) RelayUsage() (relay.Usage, bool) {
 	if g.client == nil {
 		return relay.Usage{}, false
