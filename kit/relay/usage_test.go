@@ -60,7 +60,7 @@ func TestAMemberJoiningLaterHearsTheDaysUseAtOnce(t *testing.T) {
 	})
 }
 
-func TestARelayWithoutADailyLimitSaysNothingOfUse(t *testing.T) {
+func TestARelayWithoutADailyLimitTellsWhatItCarried(t *testing.T) {
 	addr := bridgeRelayOn(t, New())
 	alpha, bravo := twoMembers(t, addr)
 	served, calling := bridged(t, alpha, bravo, newToken(t))
@@ -68,11 +68,17 @@ func TestARelayWithoutADailyLimitSaysNothingOfUse(t *testing.T) {
 	_, _ = io.Copy(io.Discard, served)
 
 	charlie := startClient(t, addr, bridgeKey, charlieID, nil)
-	waitFor(t, "the newcomer on the relay", func() bool { return len(charlie.Siblings()) == 2 })
 	for name, c := range map[string]*Client{"alpha": alpha, "charlie": charlie} {
-		if use, ok := c.Usage(); ok {
-			t.Errorf("%s heard a use of %+v from a relay without a daily limit", name, use)
-		}
+		waitFor(t, name+" hearing the day's use without a limit", func() bool {
+			use, ok := c.Usage()
+			return ok && use.Used == 1<<20 && use.Daily == 0
+		})
+	}
+}
+
+func TestAClientHasHeardNoUseBeforeTheRelaySaysSo(t *testing.T) {
+	if use, ok := (&Client{}).Usage(); ok {
+		t.Errorf("Usage() = %+v before the relay said anything", use)
 	}
 }
 

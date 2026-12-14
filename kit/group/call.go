@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,12 +63,17 @@ type remoteAddr struct {
 // have reached the member is made again only as GET or HEAD, which change
 // nothing, and an answer, however bad, is never tried again.
 func (g *Group) Call(ctx context.Context, id, method, path string, body []byte) (int, []byte, error) {
+	return g.callOn(ctx, nil, id, method, path, body)
+}
+
+// callOn is Call, over the relay connection via alone when via is set.
+func (g *Group) callOn(ctx context.Context, via *relay.Client, id, method, path string, body []byte) (int, []byte, error) {
 	if len(body) > MaxCallBytes {
 		return 0, nil, ErrTooLarge
 	}
 	until := time.Now().Add(reconnectSettle)
 	for {
-		status, out, err := g.callOnce(ctx, id, method, path, body)
+		status, out, err := g.callOnce(ctx, via, id, method, path, body)
 		if err == nil || !g.mayRepeat(id, method, err) || time.Now().After(until) {
 			return status, out, err
 		}
@@ -83,7 +89,7 @@ func (g *Group) Call(ctx context.Context, id, method, path string, body []byte) 
 // id was between two connections, and the call either never reached it or
 // changes nothing there.
 func (g *Group) mayRepeat(id, method string, err error) bool {
-	returning := g.client != nil && g.client.MayReturn(id, reconnectSettle)
+	returning := slices.ContainsFunc(g.relays(), func(c *relay.Client) bool { return c.MayReturn(id, reconnectSettle) })
 	switch {
 	case errors.Is(err, relay.ErrAway):
 		return true
@@ -108,8 +114,14 @@ func repeatable(method string) bool {
 // and so never went out.
 var errNoRoute = fmt.Errorf("%w", ErrUnreachable)
 
-func (g *Group) callOnce(ctx context.Context, id, method, path string, body []byte) (int, []byte, error) {
-	urls, relayed := g.routesTo(id)
+func (g *Group) callOnce(ctx context.Context, via *relay.Client, id, method, path string, body []byte) (int, []byte, error) {
+	var urls []string
+	relays := []*relay.Client{via}
+	if via == nil {
+		urls, _ = g.routesTo(id)
+		relays = g.relaysTo(id)
+	}
+	relayed := len(relays) > 0
 	if len(urls) == 0 && !relayed {
 		return 0, nil, errNoRoute
 	}
@@ -143,7 +155,15 @@ func (g *Group) callOnce(ctx context.Context, id, method, path string, body []by
 	if !relayed {
 		return 0, nil, directErr
 	}
-	out, status, err := g.client.Proxy(ctx, id, method, path, body)
+	var out []byte
+	var status int
+	var err error
+	for _, c := range relays {
+		out, status, err = c.Proxy(ctx, id, method, path, body)
+		if err == nil || !nextRelay(ctx, method, err) {
+			break
+		}
+	}
 	var untrusted *relay.UntrustedAnswer
 	switch {
 	case err == nil:
@@ -155,8 +175,17 @@ func (g *Group) callOnce(ctx context.Context, id, method, path string, body []by
 	return status, out, err
 }
 
+// nextRelay reports whether a call that failed on one relay with err may be
+// made on the next: it never reached the member there, or it changes nothing.
+func nextRelay(ctx context.Context, method string, err error) bool {
+	if ctx.Err() != nil || errors.As(err, new(*relay.UntrustedAnswer)) {
+		return false
+	}
+	return errors.Is(err, relay.ErrAway) || repeatable(method)
+}
+
 // routesTo is every direct address of id, the announced one first and the one
-// on Yggdrasil last, and whether the relay reaches it.
+// on Yggdrasil last, and whether a relay reaches it.
 func (g *Group) routesTo(id string) ([]string, bool) {
 	var urls []string
 	if g.lan != nil {
@@ -166,14 +195,7 @@ func (g *Group) routesTo(id string) ([]string, bool) {
 			}
 		}
 	}
-	relayed := false
-	if g.client != nil {
-		for _, s := range g.client.Siblings() {
-			if s.InstanceID == id && !s.Client {
-				relayed = true
-			}
-		}
-	}
+	relayed := len(g.relaysTo(id)) > 0
 	g.mu.Lock()
 	if a := g.addrs[id]; a != nil && a.url != "" && (len(urls) == 0 || urls[0] != a.url) {
 		urls = append(urls, a.url)

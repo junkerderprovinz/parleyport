@@ -49,7 +49,9 @@ func (g *Group) run() {
 }
 
 func (g *Group) tick(now time.Time) {
+	g.follow()
 	g.greet(g.ctx, now)
+	g.follow()
 	g.punchAll(now)
 	g.refresh(g.ctx, now)
 	g.syncRosters(g.ctx, now)
@@ -73,13 +75,18 @@ func (g *Group) tick(now time.Time) {
 // calls. A group for the vouched alone, or closed to newcomers, greets
 // nobody it does not know, since the greeting would tell a stranger who it
 // is. An approved member is greeted again while its Yggdrasil address is
-// missing and this instance has a link to use it.
+// missing and this instance has a link to use it, and every servedEvery, as
+// each greeting between approved members tells the relay either serves.
 func (g *Group) greet(ctx context.Context, now time.Time) {
 	g.mu.Lock()
 	closed := g.vouchedOnly || !g.closedSince.IsZero()
 	g.mu.Unlock()
 	wide := g.linked()
 	var due []string
+	approved := map[string]bool{}
+	// A member greeted only to hear the relay it serves keeps the routes
+	// known for it, so the greeting changes nothing else.
+	meets := map[string]bool{}
 	view := g.look(now)
 	g.mu.Lock()
 	for id, m := range view {
@@ -88,9 +95,12 @@ func (g *Group) greet(ctx context.Context, now time.Time) {
 		}
 		stranger := !closed && !g.heard[id] && now.Sub(g.greeted[id]) >= greetEvery
 		wideless := wide && m.State == StateApproved && g.wide[id] == "" && now.Sub(g.wideAsked[id]) >= greetEvery
-		if !stranger && !wideless {
+		served := m.State == StateApproved && now.Sub(g.servedAsked[id]) >= servedEvery
+		if !stranger && !wideless && !served {
 			continue
 		}
+		approved[id] = m.State == StateApproved
+		meets[id] = stranger || wideless
 		g.greeted[id] = now
 		if wideless {
 			g.wideAsked[id] = now
@@ -98,24 +108,41 @@ func (g *Group) greet(ctx context.Context, now time.Time) {
 		due = append(due, id)
 	}
 	g.mu.Unlock()
-	var intro []byte
+	var in probeIntro
 	if wide {
-		intro, _ = json.Marshal(probeIntro{Ygg: g.wideURL()})
+		in.Ygg = g.wideURL()
 	}
+	bare, _ := json.Marshal(in)
+	served := g.selfInfo().ServedRelay
+	in.Relay = &served
+	told, _ := json.Marshal(in)
 	var wg sync.WaitGroup
 	for _, id := range due {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
 			defer cancel()
+			intro := bare
+			if approved[id] {
+				intro = told
+			}
 			status, body, err := g.Call(ctx, id, http.MethodGet, helloPath, intro)
 			var h hello
 			if err != nil || status != http.StatusOK || json.Unmarshal(body, &h) != nil || h.ID != id {
 				return
 			}
-			if !g.confirmedDirect(id, now) {
-				g.noteAddress(id, h.URL)
+			if meets[id] {
+				if !g.confirmedDirect(id, now) {
+					g.noteAddress(id, h.URL)
+				}
+				g.noteWide(id, h.Ygg)
 			}
-			g.noteWide(id, h.Ygg)
+			// A relay changed while the call was out is still news to id.
+			g.mu.Lock()
+			if g.info.ServedRelay == served {
+				g.servedAsked[id] = now
+			}
+			g.mu.Unlock()
+			g.noteServed(id, h.Relay)
 		})
 	}
 	wg.Wait()

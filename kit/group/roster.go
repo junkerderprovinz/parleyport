@@ -209,7 +209,7 @@ func (g *Group) forgetLocked(id string, at time.Time) bool {
 	if known {
 		g.revokeLocked(hex.EncodeToString(rec.Key), at)
 	}
-	delete(g.addrs, id)
+	g.dropLocked(id)
 	return true
 }
 
@@ -230,8 +230,18 @@ func (g *Group) leftLocked(id string, at time.Time) bool {
 	}
 	bounded(st.Left)
 	st.Left[id] = at
-	delete(g.addrs, id)
+	g.dropLocked(id)
 	return true
+}
+
+// dropLocked forgets where member id, gone from the group, was reached, and
+// has a relay it served given up at once.
+func (g *Group) dropLocked(id string) {
+	delete(g.addrs, id)
+	if _, ok := g.served[id]; ok {
+		delete(g.served, id)
+		g.poke()
+	}
 }
 
 // keepLeaveLocked keeps sig, member id's word that it left, to pass on in

@@ -287,13 +287,14 @@ func (c *Client) Connected() bool {
 }
 
 // Usage reports what the relay's bridges carried for this key today and the
-// most they carry a day, as the relay last said. It is false while the relay
-// has said nothing, as one without a daily limit never does.
+// most they carry a day, 0 for no limit, as the relay last said. It is false
+// while the relay has said nothing, which one without a daily limit does until
+// its bridges carry something.
 func (c *Client) Usage() (Usage, bool) {
 	c.mu.Lock()
 	use := c.usage
 	c.mu.Unlock()
-	if use.Daily <= 0 {
+	if use.Day == "" {
 		return Usage{}, false
 	}
 	// The relay counts from nothing at midnight UTC without saying so.
@@ -379,9 +380,10 @@ func (c *Client) Proxy(ctx context.Context, target, method, path string, body []
 	frame := frameOf(TypeProxyRequest, ProxyRequest{RequestID: id, Target: target, Sealed: sealed, Framing: framingParts})
 	// The frame goes out even when the caller gives up: a write cut off
 	// halfway closes the socket that every other call shares, and sendFrame
-	// stops on a link that takes nothing anyway.
+	// stops on a link that takes nothing anyway. A frame that did not get out
+	// in full reached nobody, so the call counts as away.
 	if err := sendFrame(context.WithoutCancel(ctx), conn, frame, writeTimeout); err != nil {
-		return nil, http.StatusBadGateway, fmt.Errorf("relay: %w", err)
+		return nil, http.StatusBadGateway, fmt.Errorf("relay: %w (%w)", err, ErrAway)
 	}
 
 	resp, err := c.await(ctx, w, proxyTimeout, writeTimeout)
@@ -687,7 +689,7 @@ func (c *Client) handle(ctx context.Context, conn *websocket.Conn, frame []byte)
 		c.deliver(resp)
 	case TypeUsage:
 		var use Usage
-		if env.Into(&use) != nil || use.Daily <= 0 || use.Used < 0 {
+		if env.Into(&use) != nil || use.Day == "" || use.Daily < 0 || use.Used < 0 {
 			return
 		}
 		c.mu.Lock()

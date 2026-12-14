@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -681,4 +682,25 @@ func dialOlder(t *testing.T, url, key, id string, frameKey []byte) *websocket.Co
 	}
 	writeFrame(t, c, TypeHello, Hello{Key: key, Announce: Announce{InstanceID: id, Sealed: sealed}})
 	return c
+}
+
+// A call whose frame never got out in full reached nobody, so a caller may
+// take it to another relay.
+func TestACallOnAConnectionClosedUnderItIsAway(t *testing.T) {
+	addr, _ := relayOn(t, "127.0.0.1:0")
+	const key = "shared-relay-test-key-0123456789ab"
+	alpha := startClient(t, addr, key, alphaID, nil)
+	waitFor(t, "alpha to connect", alpha.Connected)
+
+	gone := dialInstance(t, "ws://"+addr+connectPath, key, charlieID)
+	_ = gone.CloseNow()
+	alpha.mu.Lock()
+	alpha.conn = gone
+	alpha.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+	defer cancel()
+	if _, _, err := alpha.Proxy(ctx, bravoID, http.MethodPost, "/x", nil); !errors.Is(err, ErrAway) {
+		t.Fatalf("a call on a closed connection: %v, want ErrAway", err)
+	}
 }

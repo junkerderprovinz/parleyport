@@ -280,7 +280,7 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 		refused:  make(chan []byte, refusedDepth),
 		quit:     make(chan struct{}),
 	}
-	use, limited := s.bridges.today(key, s.BridgeLimits)
+	use := s.bridges.today(key, s.BridgeLimits)
 
 	s.mu.Lock()
 	if _, ok := s.clients[c]; ok {
@@ -337,7 +337,7 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 	for _, sib := range siblings {
 		full = offer(full, sib, arrival)
 	}
-	if limited {
+	if use.Daily > 0 || use.Used > 0 {
 		full = offer(full, cl, frameOf(TypeUsage, use))
 	}
 	s.mu.Unlock()

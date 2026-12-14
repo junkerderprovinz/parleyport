@@ -588,7 +588,7 @@ func (g *Group) serveDirect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		g.probeBack(call)
-		status, out = http.StatusOK, g.hello()
+		status, out = http.StatusOK, g.hello(false)
 	default:
 		ctx := relay.WithSource(r.Context(), directSource+sourceOf(r))
 		if upload {
@@ -649,8 +649,10 @@ func requestID() (string, error) {
 // frame key. Whether target reads age at all only its announce at the relay
 // tells.
 func (g *Group) sealTo(target string) age.Recipient {
-	if g.client != nil {
-		return g.client.SealTo(target)
+	for _, c := range g.relays() {
+		if r := c.SealTo(target); r != nil {
+			return r
+		}
 	}
 	return g.recipients.For(target)
 }
@@ -811,6 +813,9 @@ type probeIntro struct {
 	URL string `json:"url,omitempty"`
 	// Ygg is where the caller takes calls over Yggdrasil.
 	Ygg string `json:"ygg,omitempty"`
+	// Relay is the relay the caller serves for the group, "" for none. It is
+	// missing where the caller says nothing about it.
+	Relay *string `json:"relay,omitempty"`
 }
 
 // probe asks whoever answers at base who it is. A member of the group that

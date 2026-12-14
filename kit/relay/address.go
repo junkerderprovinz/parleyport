@@ -55,6 +55,17 @@ func connectURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
+// SameRelay reports whether a and b lead to the same relay socket, however
+// each is written. An address the client could not dial is no relay.
+func SameRelay(a, b string) bool {
+	ca, err := connectURL(a)
+	if err != nil {
+		return false
+	}
+	cb, err := connectURL(b)
+	return err == nil && strings.EqualFold(ca, cb)
+}
+
 // RelayHost is the name a hello's proof gives the relay it is meant for: the
 // host of address in lower case, without port, IPv6 brackets or the dot of a
 // fully qualified name. The port goes because a reverse proxy listens on

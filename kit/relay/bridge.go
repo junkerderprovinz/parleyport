@@ -185,12 +185,8 @@ func (b *bridges) carry(key string, n int, l BridgeLimits) (*rate.Limiter, error
 	return u.rate, nil
 }
 
-// today is what key's bridges carried today, against the daily limit, or
-// false without one.
-func (b *bridges) today(key string, l BridgeLimits) (Usage, bool) {
-	if l.Daily <= 0 {
-		return Usage{}, false
-	}
+// today is what key's bridges carried today and the daily limit, 0 for none.
+func (b *bridges) today(key string, l BridgeLimits) Usage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.roll(time.Now())
@@ -198,16 +194,12 @@ func (b *bridges) today(key string, l BridgeLimits) (Usage, bool) {
 	if u := b.used[key]; u != nil {
 		use.Used = u.bytes
 	}
-	return use, true
+	return use
 }
 
 // unheard is the day's use of key when its members have not heard it yet,
-// once every has passed since they last did or at once when settled. A relay
-// without a daily limit has nothing to tell.
+// once every has passed since they last did or at once when settled.
 func (b *bridges) unheard(key string, l BridgeLimits, every time.Duration, settled bool) (Usage, bool) {
-	if l.Daily <= 0 {
-		return Usage{}, false
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
