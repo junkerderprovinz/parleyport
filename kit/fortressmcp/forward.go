@@ -28,11 +28,17 @@ const (
 	deviceArg = "device"
 )
 
-// offered is what one member last listed of its tools.
+// retryAfter is how soon a member that gave no list of its tools is asked
+// again, as it may have only just joined.
+var retryAfter = 2 * time.Second
+
+// offered is what one member last listed of its tools. failed is set when
+// the last asking got no list, and tools are then the ones listed before.
 type offered struct {
 	version string
 	at      time.Time
 	tools   []*mcp.Tool
+	failed  bool
 }
 
 // route is a tool of another app as this server lists it, and the members
@@ -57,8 +63,8 @@ func offering(f Fortress) []fortress.Member {
 }
 
 // routes are the tools the connected members offer, by name. A member is
-// asked again once its list is older than listEvery or its app changed
-// version.
+// asked again once its list is older than listEvery, or retryAfter when it
+// gave none, or its app changed version.
 func (h *hall) routes(ctx context.Context) []*route {
 	f := h.fortress()
 	if f == nil {
@@ -128,8 +134,8 @@ func (h *hall) route(ctx context.Context, name string) (*route, bool) {
 
 // ask lists the tools of every member in ms whose list is out of date, side
 // by side, and forgets the lists of members that left the fortress. A member
-// that does not answer, or does not let this app in, lists none until it is
-// asked again.
+// that does not answer, or does not let this app in, keeps the tools it
+// listed before, if any, and is asked again after retryAfter.
 func (h *hall) ask(ctx context.Context, f Fortress, ms []fortress.Member) {
 	h.refresh.Lock()
 	defer h.refresh.Unlock()
@@ -138,19 +144,24 @@ func (h *hall) ask(ctx context.Context, f Fortress, ms []fortress.Member) {
 	var stale []fortress.Member
 	for _, m := range ms {
 		o, ok := h.offers[m.ID]
-		if !ok || o.version != m.App.Version || now.Sub(o.at) >= listEvery {
+		every := listEvery
+		if o.failed {
+			every = retryAfter
+		}
+		if !ok || o.version != m.App.Version || now.Sub(o.at) >= every {
 			stale = append(stale, m)
 		}
 	}
 	h.mu.Unlock()
 
 	var wg sync.WaitGroup
-	lists := make([][]*mcp.Tool, len(stale))
+	got := make([]offered, len(stale))
 	for i, m := range stale {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, listTimeout)
 			defer cancel()
-			lists[i] = list(ctx, f, m.ID)
+			tools, ok := list(ctx, f, m.ID)
+			got[i] = offered{version: m.App.Version, at: now, tools: tools, failed: !ok}
 		})
 	}
 	wg.Wait()
@@ -158,7 +169,10 @@ func (h *hall) ask(ctx context.Context, f Fortress, ms []fortress.Member) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for i, m := range stale {
-		h.offers[m.ID] = offered{version: m.App.Version, at: now, tools: lists[i]}
+		if got[i].failed {
+			got[i].tools = h.offers[m.ID].tools
+		}
+		h.offers[m.ID] = got[i]
 	}
 	all := f.Members()
 	for id := range h.offers {
@@ -168,16 +182,16 @@ func (h *hall) ask(ctx context.Context, f Fortress, ms []fortress.Member) {
 	}
 }
 
-func list(ctx context.Context, f Fortress, id string) []*mcp.Tool {
+func list(ctx context.Context, f Fortress, id string) ([]*mcp.Tool, bool) {
 	out, err := f.Act(ctx, id, ActAction, nil)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var answer listAnswer
 	if json.Unmarshal(out, &answer) != nil {
-		return nil
+		return nil, false
 	}
-	return answer.Tools
+	return answer.Tools, true
 }
 
 // forwarded is the tool r runs, named name, with the device argument added.

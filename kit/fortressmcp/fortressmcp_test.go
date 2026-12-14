@@ -617,6 +617,42 @@ func TestAMemberGoneQuietCannotBeCalled(t *testing.T) {
 	}
 }
 
+func TestAMemberWhoseFirstListingFailedIsAskedAgainSoon(t *testing.T) {
+	fortressmcp.SetRetryAfter(t, 0)
+	f := newFake(instance("a1", "files", "Tower", true, fortressmcp.ActAction))
+	offer(f, "a1")
+	f.setOff("a1", true)
+	h := connect(t, f, true)
+	if h.tools(t)["files_drop"] != nil {
+		t.Fatal("files_drop is listed while its member lets nobody in")
+	}
+	f.setOff("a1", false)
+	if h.tools(t)["files_drop"] == nil {
+		t.Error("files_drop is not listed once its member answers")
+	}
+}
+
+func TestAMemberKeepsItsToolsWhileItCannotListThem(t *testing.T) {
+	f := newFake(instance("a1", "files", "Tower", true, fortressmcp.ActAction))
+	offer(f, "a1")
+	h := connect(t, f, true)
+	if h.tools(t)["files_drop"] == nil {
+		t.Fatal("files_drop is not listed")
+	}
+	f.mu.Lock()
+	f.members[0].App.Version = "1.3.0"
+	f.mu.Unlock()
+	f.setOff("a1", true)
+	if h.tools(t)["files_drop"] == nil {
+		t.Error("files_drop went away when its member could not list it")
+	}
+	before := len(f.actsAt())
+	h.tools(t)
+	if after := len(f.actsAt()); after != before {
+		t.Errorf("the member was asked %d times right after it could not list its tools", after-before)
+	}
+}
+
 func TestOfferRunsOnlyTheToolsItNames(t *testing.T) {
 	a := fortressmcp.Offer(target(), []string{"drop"}, enter)
 	if a.Name != fortressmcp.ActAction {
