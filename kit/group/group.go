@@ -227,6 +227,9 @@ type Member struct {
 	// the relay now. A member with neither is away.
 	Direct bool
 	Relay  bool
+	// Linked means a link punched past the relay carries its Yggdrasil
+	// traffic. Without one, that traffic goes through the relay's node.
+	Linked bool
 	// Awaiting means it said recently that this instance waits for its
 	// approval there.
 	Awaiting bool
@@ -903,6 +906,11 @@ func (g *Group) look(now time.Time) map[string]*Member {
 			if rec.Used.After(m.LastSeen) {
 				m.LastSeen = rec.Used
 			}
+		}
+	}
+	for id := range g.direct {
+		if m := view[id]; m != nil {
+			m.Linked = true
 		}
 	}
 	for id, m := range view {

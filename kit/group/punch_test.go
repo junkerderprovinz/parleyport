@@ -24,3 +24,18 @@ func TestMembersOnAnOwnRelayPunchADirectLink(t *testing.T) {
 		t.Fatalf("a call over the punched link = %d %q %v", status, body, err)
 	}
 }
+
+func TestMembersShowTheirPunchedLink(t *testing.T) {
+	a, b, _ := yggPair(t)
+	linked := func(g *node, id string) bool {
+		for _, m := range g.g.Members() {
+			if m.ID == id {
+				return m.Linked
+			}
+		}
+		return false
+	}
+	waitFor(t, "alpha and bravo listing each other as linked", func() bool {
+		return linked(a, b.id) && linked(b, a.id)
+	})
+}
