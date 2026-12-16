@@ -274,13 +274,13 @@ func (c *meteredConn) Read(p []byte) (int, error) {
 
 // askYggdrasil reports ErrNoYggdrasil unless the relay at target answers a
 // plain GET as one with Yggdrasil nodes.
-func askYggdrasil(ctx context.Context, target string) error {
+func (c *Client) askYggdrasil(ctx context.Context, target string) error {
 	u := "http" + strings.TrimPrefix(target, "ws")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := c.web.Do(req)
 	if err != nil {
 		return fmt.Errorf("relay: ask for Yggdrasil nodes: %w", err)
 	}
@@ -305,10 +305,10 @@ var ErrNoYggdrasil = errors.New("relay: the relay runs no Yggdrasil nodes")
 // key, or ErrNoYggdrasil from a relay too old for links.
 func (c *Client) Yggdrasil(ctx context.Context, key ed25519.PrivateKey) (net.Conn, ed25519.PublicKey, error) {
 	target := yggURL(c.url)
-	if err := askYggdrasil(ctx, target); err != nil {
+	if err := c.askYggdrasil(ctx, target); err != nil {
 		return nil, nil, err
 	}
-	conn, _, err := Dial(ctx, target, nil)
+	conn, _, err := Dial(ctx, target, c.dialOptions())
 	if err != nil {
 		return nil, nil, fmt.Errorf("relay: open a Yggdrasil link: %w", err)
 	}

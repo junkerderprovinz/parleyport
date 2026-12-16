@@ -159,6 +159,7 @@ func TestAPairingCannotSetWhatTheFortressDecides(t *testing.T) {
 		"self":           func(c *group.Config) { c.Self = group.Self{Name: "elsewhere"} },
 		"relay":          func(c *group.Config) { c.Relay = group.RelayOwn },
 		"relay address":  func(c *group.Config) { c.RelayURL = "https://relay.example" },
+		"relay proxy":    func(c *group.Config) { c.RelayProxy = "socks5h://127.0.0.1:9050" },
 		"on removed":     func(c *group.Config) { c.OnRemoved = func() {} },
 		"on remove":      func(c *group.Config) { c.OnRemove = func(string) {} },
 		"vouch":          func(c *group.Config) { c.Vouch = func(string, ed25519.PublicKey) bool { return true } },

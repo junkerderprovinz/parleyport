@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -51,7 +52,8 @@ const pingInterval = 30 * time.Second
 // dead and is redialled.
 const pingTimeout = 10 * time.Second
 
-// Dial opens every Client's socket. An app's tests can replace it so that none
+// Dial opens every connection a Client makes to its relay: the socket, the
+// bridges and the Yggdrasil links. An app's tests can replace it so that none
 // of them reaches the project relay.
 var Dial = websocket.Dial
 
@@ -96,6 +98,10 @@ type ClientOptions struct {
 	// Recipients are the age recipients of the siblings the client calls,
 	// shared with whoever keeps them between runs. Nil starts an empty set.
 	Recipients *Recipients
+	// Proxy is the proxy every connection to the relay goes through, such as
+	// the SOCKS5 port of Tor, which then resolves the relay's name itself.
+	// nil connects directly.
+	Proxy *url.URL
 }
 
 // Client is one instance's connection to a relay: it announces itself, keeps
@@ -116,6 +122,8 @@ type Client struct {
 	recipients *Recipients
 	serve      ProxyHandler
 	onChange   func()
+	// web makes the HTTP requests behind every connection to the relay.
+	web *http.Client
 
 	minBackoff time.Duration
 	maxBackoff time.Duration
@@ -184,6 +192,15 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	if self.InstanceID == "" {
 		return nil, errors.New("relay: no instance id to announce")
 	}
+	web := http.DefaultClient
+	if opts.Proxy != nil {
+		via := http.DefaultTransport.(*http.Transport).Clone()
+		via.Proxy = http.ProxyURL(opts.Proxy)
+		// Each request opens its own connection through the proxy, so none
+		// lingers there once the client is closed.
+		via.DisableKeepAlives = true
+		web = &http.Client{Transport: via}
+	}
 	serving, stopServing := context.WithCancel(context.Background())
 	return &Client{
 		url:         connect,
@@ -198,6 +215,7 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		recipients:  cmp.Or(opts.Recipients, NewRecipients(nil, nil)),
 		serve:       opts.Serve,
 		onChange:    opts.OnChange,
+		web:         web,
 		minBackoff:  minBackoff,
 		maxBackoff:  maxBackoff,
 		siblings:    map[string]Announce{},
@@ -542,7 +560,7 @@ func (c *Client) session() {
 	}()
 
 	dialCtx, dialCancel := context.WithTimeout(ctx, dialTimeout)
-	conn, _, err := Dial(dialCtx, c.url, nil)
+	conn, _, err := Dial(dialCtx, c.url, c.dialOptions())
 	dialCancel()
 	if err != nil {
 		return
@@ -595,6 +613,10 @@ func (c *Client) session() {
 		c.handle(ctx, conn, frame)
 		c.inbound.Store(idle)
 	}
+}
+
+func (c *Client) dialOptions() *websocket.DialOptions {
+	return &websocket.DialOptions{HTTPClient: c.web}
 }
 
 // readChallenge reads the first frame a relay sends, the challenge the hello

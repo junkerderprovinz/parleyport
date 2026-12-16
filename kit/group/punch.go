@@ -44,8 +44,13 @@ type punchOffer struct {
 }
 
 // openPort opens the UDP port the group punches from and asks the gateway to
-// forward it. A group without one still links through the relay.
+// forward it. A group without one still links through the relay, and a group
+// behind a relay proxy goes without, since punching, STUN and the gateway
+// would all show its address past the proxy.
 func (g *Group) openPort(key ed25519.PrivateKey) *punch.Port {
+	if g.proxy != nil {
+		return nil
+	}
 	p, err := punch.Listen(key, ":0")
 	if err != nil {
 		log.Printf("group: no port to punch from: %v", err)

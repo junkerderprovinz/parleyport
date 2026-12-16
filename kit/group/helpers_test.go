@@ -96,6 +96,11 @@ type node struct {
 
 type setup struct {
 	relay string
+	// proxy is the relay proxy of a group on an own relay.
+	proxy string
+	// wide is the address the instance names for direct calls from beyond
+	// the network.
+	wide string
 	// project opens the group in RelayProject mode, with relay standing in
 	// for the project relay.
 	project  bool
@@ -179,9 +184,10 @@ func openGroup(t *testing.T, n *node, s setup) *Group {
 		Secret:              secret,
 		Keys:                set,
 		Identity:            identity(t, n.name),
-		Self:                Self{Name: n.name, Deployment: "container", DirectURL: direct},
+		Self:                Self{Name: n.name, Deployment: "container", DirectURL: direct, WideURL: s.wide},
 		Relay:               mode,
 		RelayURL:            url,
+		RelayProxy:          s.proxy,
 		LAN:                 s.lan,
 		Store:               n.store,
 		Previous:            s.previous,

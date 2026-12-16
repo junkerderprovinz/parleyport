@@ -398,7 +398,7 @@ func bridgeURL(connect string) string {
 // ends, or fails when the other never comes, the relay refuses the bridge or
 // predates bridges. What crosses it is not sealed by the bridge.
 func (c *Client) Bridge(ctx context.Context, token []byte, serve bool) (net.Conn, error) {
-	conn, _, err := websocket.Dial(ctx, bridgeURL(c.url), nil)
+	conn, _, err := Dial(ctx, bridgeURL(c.url), c.dialOptions())
 	if err != nil {
 		return nil, fmt.Errorf("relay: open a bridge: %w", err)
 	}

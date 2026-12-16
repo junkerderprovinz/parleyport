@@ -141,6 +141,7 @@ func (n *node) drops() []string {
 
 type setup struct {
 	relay   string
+	proxy   string
 	lan     *lan.Service
 	pairLAN *lan.Service
 	// pairing is what the app sets for its own pairing.
@@ -237,16 +238,17 @@ func config(t *testing.T, n *node, s setup) Config {
 		direct = n.srv.URL
 	}
 	cfg := Config{
-		App:      App{ID: n.app, Name: "App " + n.app, Version: "1.0.0", Icon: s.icon},
-		Host:     s.host,
-		Secret:   secret,
-		Identity: identity(t, n.name),
-		Self:     group.Self{Name: n.name, Deployment: "container", DirectURL: direct},
-		Relay:    mode,
-		RelayURL: url,
-		LAN:      s.lan,
-		Store:    n.store,
-		Status:   source{app: n.app, instance: n.name},
+		App:        App{ID: n.app, Name: "App " + n.app, Version: "1.0.0", Icon: s.icon},
+		Host:       s.host,
+		Secret:     secret,
+		Identity:   identity(t, n.name),
+		Self:       group.Self{Name: n.name, Deployment: "container", DirectURL: direct},
+		Relay:      mode,
+		RelayURL:   url,
+		RelayProxy: s.proxy,
+		LAN:        s.lan,
+		Store:      n.store,
+		Status:     source{app: n.app, instance: n.name},
 		Actions: []Action{{Name: "files.drop", Run: func(_ context.Context, from Caller, body []byte) ([]byte, error) {
 			if string(body) == `"full"` {
 				return nil, &Refusal{Code: "disk_full"}

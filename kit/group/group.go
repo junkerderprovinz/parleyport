@@ -42,8 +42,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +56,7 @@ import (
 	"github.com/junkerderprovinz/parleyport/kit/lan"
 	"github.com/junkerderprovinz/parleyport/kit/member"
 	"github.com/junkerderprovinz/parleyport/kit/relay"
+	"github.com/junkerderprovinz/parleyport/kit/ygg"
 )
 
 // DirectPath is where an app mounts DirectHandler.
@@ -127,6 +131,13 @@ type Config struct {
 	Relay    RelayMode
 	// RelayURL is the own relay's address, for RelayOwn.
 	RelayURL string
+	// RelayProxy is the SOCKS5 proxy the own relay is reached through, as a
+	// socks5:// or socks5h:// address, such as Tor's for a relay on an onion
+	// address; the proxy resolves every name either way. A call to a member's
+	// address beyond this network goes through it as well, and the group
+	// punches no links and maps no port on the gateway, so only what stays on
+	// this network passes the proxy by. Empty dials the relay directly.
+	RelayProxy string
 	// LAN is where members on this network announce themselves, already
 	// started by the app; nil finds them through the relay alone.
 	LAN   *lan.Service
@@ -286,6 +297,7 @@ type Group struct {
 	yggUp       atomic.Pointer[wideNode]
 	yggMu       sync.Mutex
 	relayURL    string
+	proxy       *url.URL
 	punches     chan struct{}
 	onRemoved   func()
 	onRemove    func(id string)
@@ -410,6 +422,10 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 	if err != nil {
 		return nil, err
 	}
+	proxy, err := relayProxy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	cfg.Self.Name = relay.ClipName(cfg.Self.Name)
 	cfg.Self.Address = relay.FitAddress(cfg.Self.Address)
 	cfg.Self.ServedRelay = strings.TrimSpace(cfg.Self.ServedRelay)
@@ -461,6 +477,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		punched:     map[string]time.Time{},
 		punches:     make(chan struct{}, maxPunches),
 		relayURL:    cfg.RelayURL,
+		proxy:       proxy,
 		failed:      map[string]time.Time{},
 		awaiting:    map[string]time.Time{},
 		offered:     map[string]offer{},
@@ -476,7 +493,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		cancel:      cancel,
 	}
 	g.recipients = relay.NewRecipients(st.Recipients, g.keepRecipient)
-	g.hc = directClient(g.dialDirect)
+	g.hc = directClient(g.dialDirect, proxy)
 	// A stream takes as long as it takes; its context bounds it.
 	g.streamer = &http.Client{Transport: g.hc.Transport, CheckRedirect: g.hc.CheckRedirect}
 	// An upload waits for the app to want its body before it sends it.
@@ -533,6 +550,27 @@ func relayURL(cfg Config) (string, error) {
 	return "", fmt.Errorf("group: unknown relay mode %q", cfg.Relay)
 }
 
+// relayProxy is the proxy cfg reaches its relay through, nil for none. A
+// proxy goes with an own relay alone: dropped quietly for any other mode, it
+// would let through what its owner meant to hide.
+func relayProxy(cfg Config) (*url.URL, error) {
+	raw := strings.TrimSpace(cfg.RelayProxy)
+	if raw == "" {
+		return nil, nil
+	}
+	if cfg.Relay != RelayOwn {
+		return nil, errors.New("group: a relay proxy needs a relay of the group's own")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "socks5" && u.Scheme != "socks5h" || u.Hostname() == "" {
+		return nil, errors.New("group: the relay proxy is no socks5:// or socks5h:// address")
+	}
+	if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+		return nil, errors.New("group: the relay proxy names no port")
+	}
+	return u, nil
+}
+
 func (g *Group) dial(url string, serve relay.ProxyHandler) (*relay.Client, error) {
 	id := g.identity
 	self := g.selfInfo()
@@ -547,6 +585,7 @@ func (g *Group) dial(url string, serve relay.ProxyHandler) (*relay.Client, error
 		Serve:      serve,
 		OnChange:   g.poke,
 		Recipients: g.recipients,
+		Proxy:      g.proxy,
 	})
 }
 
@@ -557,17 +596,29 @@ func (g *Group) keepRecipient(string, string) {
 	g.mu.Unlock()
 }
 
-// directClient calls members on this network. Instances serve self-signed
-// certificates, so there is nothing to verify against: calls and answers are
-// sealed and signed with member keys, and the channel
-// relies on TLS for neither secrecy nor authenticity.
-func directClient(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Client {
+// directClient calls members at their own addresses, through proxy those
+// that are neither on this network nor on Yggdrasil. Instances serve
+// self-signed certificates, so there is nothing to verify against: calls and
+// answers are sealed and signed with member keys, and the channel relies on
+// TLS for neither secrecy nor authenticity.
+func directClient(dial func(ctx context.Context, network, addr string) (net.Conn, error), proxy *url.URL) *http.Client {
+	var via func(*http.Request) (*url.URL, error)
+	if proxy != nil {
+		via = func(r *http.Request) (*url.URL, error) {
+			ip, err := netip.ParseAddr(r.URL.Hostname())
+			if err == nil && (lan.PrivateIPv4(ip.Unmap()) || ip.IsLoopback() || ygg.Owns(ip)) {
+				return nil, nil
+			}
+			return proxy, nil
+		}
+	}
 	return &http.Client{
 		Timeout: callTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 		Transport: &http.Transport{
+			Proxy:               via,
 			DialContext:         dial,
 			TLSHandshakeTimeout: directDialTimeout,
 			TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // G402: see the comment above

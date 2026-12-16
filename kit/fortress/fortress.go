@@ -133,9 +133,10 @@ type Pairing struct {
 	// phrase when the instance joins the fortress already paired; the
 	// pairing moves to the fortress phrase and keeps who was approved or
 	// taken out. Who joins, as whom and where is the fortress's to set, so
-	// Domain, Secret, Keys, JoinByPhrase, Self, Relay, RelayURL, OnRemoved,
-	// OnRemove and Vouch stay unset: an instance of the app that is in the
-	// fortress under the same key is paired without anybody approving it.
+	// Domain, Secret, Keys, JoinByPhrase, Self, Relay, RelayURL, RelayProxy,
+	// OnRemoved, OnRemove and Vouch stay unset: an instance of the app that
+	// is in the fortress under the same key is paired without anybody
+	// approving it.
 	Group group.Config
 	// Serve answers the calls of the app's own instances and phones.
 	Serve http.Handler
@@ -162,6 +163,9 @@ type Config struct {
 	Host     string
 	Relay    group.RelayMode
 	RelayURL string
+	// RelayProxy is the SOCKS5 proxy the own relay is reached through, as in
+	// group.Config, for the fortress and the pairing alike.
+	RelayProxy string
 	// LAN is where the fortress announces this instance, a service on
 	// Multicast that the app starts; nil reaches the members through the relay
 	// alone.
@@ -234,7 +238,7 @@ func pairingConfig(cfg Config) group.Config {
 		pc.Previous = cfg.Previous
 	}
 	pc.Identity, pc.Self = cfg.Identity, cfg.Self
-	pc.Relay, pc.RelayURL = cfg.Relay, cfg.RelayURL
+	pc.Relay, pc.RelayURL, pc.RelayProxy = cfg.Relay, cfg.RelayURL, cfg.RelayProxy
 	pc.MaxAnswerBytes = cmp.Or(pc.MaxAnswerBytes, cfg.MaxAnswerBytes)
 	pc.MaxRelayAnswerBytes = cmp.Or(pc.MaxRelayAnswerBytes, cfg.MaxRelayAnswerBytes)
 	return pc
@@ -244,7 +248,7 @@ func pairingConfig(cfg Config) group.Config {
 // pairing.
 func decided(c group.Config) bool {
 	return c.Domain != "" || len(c.Secret) > 0 || c.Keys.Group != "" || len(c.Keys.Frame) > 0 || len(c.Keys.PeerAuth) > 0 ||
-		c.JoinByPhrase || c.Self != (group.Self{}) || c.Relay != "" || c.RelayURL != "" || c.OnRemoved != nil || c.OnRemove != nil || c.Vouch != nil
+		c.JoinByPhrase || c.Self != (group.Self{}) || c.Relay != "" || c.RelayURL != "" || c.RelayProxy != "" || c.OnRemoved != nil || c.OnRemove != nil || c.Vouch != nil
 }
 
 func (cfg Config) check() error {
@@ -511,6 +515,7 @@ func Open(cfg Config) (*Fortress, error) {
 		Self:                cfg.Self,
 		Relay:               cfg.Relay,
 		RelayURL:            cfg.RelayURL,
+		RelayProxy:          cfg.RelayProxy,
 		LAN:                 cfg.LAN,
 		Store:               store,
 		OnRemoved:           f.leave,

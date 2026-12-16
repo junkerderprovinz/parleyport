@@ -347,6 +347,7 @@ func (f *Fortress) openOld(cfg Config, before keys.Set, serve http.HandlerFunc) 
 		Self:        self,
 		Relay:       cfg.Relay,
 		RelayURL:    cfg.RelayURL,
+		RelayProxy:  cfg.RelayProxy,
 		LAN:         f.oldLAN,
 		Store:       &memory{},
 		Vouch:       func(id string, key ed25519.PublicKey) bool { return approvedIn(f.group, id, key) },
