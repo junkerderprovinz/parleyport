@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/junkerderprovinz/parleyport/kit/internal/sockstest"
 )
@@ -99,15 +98,12 @@ func TestAMembersAddressBeyondTheNetworkIsCalledThroughTheRelayProxy(t *testing.
 	a := open(t, "alpha", setup{relay: relayURL, proxy: proxy.URL("socks5h"), noListener: true})
 	waitFor(t, "both on the relay", func() bool { return a.g.RelayConnected() && b.g.RelayConnected() })
 	meet(t, a, b)
-	deadline := time.Now().Add(10 * time.Second)
-	for !slices.Contains(proxy.Asked(), "bravo.onion:80") {
-		if time.Now().After(deadline) {
-			t.Fatalf("alpha never called bravo at its own address; the proxy was asked for %v", proxy.Asked())
-		}
+	waitFor(t, "alpha reaching bravo at its own address", func() bool {
 		_, _, _ = call(t, a, b, http.MethodPost, "/api/echo", []byte("hello"))
-		time.Sleep(50 * time.Millisecond)
-	}
-	if m, ok := memberOf(a.g, b.id); !ok || !m.Direct {
-		t.Errorf("alpha does not list bravo as reached at its own address: %+v", m)
+		m, ok := memberOf(a.g, b.id)
+		return ok && m.Direct
+	})
+	if !slices.Contains(proxy.Asked(), "bravo.onion:80") {
+		t.Errorf("alpha reached bravo without the proxy, which was asked for %v", proxy.Asked())
 	}
 }
