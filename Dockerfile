@@ -20,6 +20,9 @@ RUN apk add --no-cache libcap-setcap \
  && setcap cap_net_bind_service=+ep /out/parleyport
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+# The upgrade takes the security fixes published since the base image was built.
+RUN apk upgrade --no-cache
+
 # 99:100 is nobody:users on Unraid, the owner of everything under appdata, so
 # the certificate cache stays writable without a chown.
 RUN apk add --no-cache ca-certificates \
