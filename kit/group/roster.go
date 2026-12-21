@@ -299,6 +299,9 @@ type roster struct {
 	Removed map[string]time.Time `json:"removed,omitempty"`
 	Left    map[string]time.Time `json:"left,omitempty"`
 	LeftSig map[string][]byte    `json:"leftSig,omitempty"`
+	// Out are the members that stepped out, each with its own signature.
+	Out    map[string]time.Time `json:"out,omitempty"`
+	OutSig map[string][]byte    `json:"outSig,omitempty"`
 }
 
 type rosterMember struct {
@@ -319,13 +322,19 @@ func (g *Group) roster() roster {
 			r.Members = append(r.Members, rosterMember{ID: id, Kind: rec.Kind, Key: bytes.Clone(rec.Key),
 				Name: rec.Name, Deployment: rec.Deployment, Seen: later(rec.Seen, rec.Used)})
 		}
+		if rec.Out != 0 {
+			if r.Out == nil {
+				r.Out, r.OutSig = map[string]time.Time{}, map[string][]byte{}
+			}
+			r.Out[id], r.OutSig[id] = time.Unix(rec.Out, 0), bytes.Clone(rec.OutSig)
+		}
 	}
 	return r
 }
 
 // merge takes from r, the roster of an approved instance, the approvals,
-// removals and sightings missing here, and the members that left, in their
-// own words, since another member's word would drop one unseen.
+// removals and sightings missing here, and the members that left or stepped
+// out, in their own words, since another member's word would drop one unseen.
 func (g *Group) merge(r roster) {
 	in := Roster{Removed: r.Removed}
 	g.mu.Lock()
@@ -336,6 +345,11 @@ func (g *Group) merge(r roster) {
 			}
 			in.Left[id] = at
 			g.keepLeaveLocked(id, r.LeftSig[id])
+		}
+	}
+	for id, at := range r.Out {
+		if g.markOutLocked(id, at.Unix(), r.OutSig[id]) {
+			g.dirty = true
 		}
 	}
 	g.mu.Unlock()

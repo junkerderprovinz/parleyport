@@ -234,6 +234,9 @@ type Member struct {
 	// Key is its member key once it signed a call here.
 	Key   ed25519.PublicKey
 	State State
+	// Out means it stepped out of the group itself. It keeps its place and
+	// is back with its next call.
+	Out bool
 	// Direct means it is reachable on this network now, Relay that it is on
 	// the relay now. A member with neither is away.
 	Direct bool
@@ -942,7 +945,7 @@ func (g *Group) look(now time.Time) map[string]*Member {
 	}
 	for id, rec := range g.st.Members {
 		m := get(id, rec.Kind)
-		m.Key, m.State, m.Met = rec.Key, rec.state(), rec.Met
+		m.Key, m.State, m.Met, m.Out = rec.Key, rec.state(), rec.Met, rec.Out != 0
 		if rec.Approved {
 			m.ServedRelay = g.served[id]
 		}

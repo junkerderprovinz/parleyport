@@ -101,6 +101,13 @@ type record struct {
 	// here under any.
 	Met    time.Time `json:"met,omitzero"`
 	Pinned time.Time `json:"pinned,omitzero"`
+	// Out is the Unix time, on the member's own clock, it stepped out at and
+	// OutSig its signature on that, zero while it is in. Back is when it sent
+	// the call that brought it back, so an older word of stepping out that a
+	// roster passes on keeps it in.
+	Out    int64  `json:"out,omitempty"`
+	OutSig []byte `json:"outSig,omitempty"`
+	Back   int64  `json:"back,omitempty"`
 }
 
 // meet records that the key pinned in r signed something here at now.
@@ -419,6 +426,9 @@ func (g *Group) admit(call relay.ProxyCall, source string, vouched, asked bool, 
 		if !rec.Approved && vouched {
 			rec.Approved, changed = true, true
 		}
+		if rec.Out != 0 && call.Sent > rec.Out {
+			rec.Out, rec.OutSig, rec.Back, changed = 0, nil, call.Sent, true
+		}
 		if changed {
 			st.Members[call.From] = rec
 			g.dirty = true
@@ -639,6 +649,44 @@ func (g *Group) Leave() {
 	g.passOn(decision{Op: opLeave, ID: g.self, At: at, Sig: sig}, g.instancesOnline(""))
 }
 
+// StepOut tells every instance in reach that this one steps out of the group
+// for now. They keep its key and list it as out, and the first call it makes
+// afterwards brings it back. The others hear it from their rosters. Close
+// waits until it went out.
+func (g *Group) StepOut() {
+	at := time.Now().Unix()
+	sig := g.identity.Sign(g.outMessage(g.self, at))
+	g.passOn(decision{Op: opOut, ID: g.self, At: at, Sig: sig}, g.instancesOnline(""))
+}
+
+// outMessage is what member id signs when it steps out at the Unix time at.
+func (g *Group) outMessage(id string, at int64) []byte {
+	return member.Message(g.signing.Call+"/out", uint64(at), []byte(id)) //nolint:gosec // G115: the bits of the time are signed as they are
+}
+
+// markOutLocked lists id as out from the Unix time at, its own clock's, if
+// sig is its signature on that under the key pinned here and it has not
+// called since. It reports whether that changed anything.
+func (g *Group) markOutLocked(id string, at int64, sig []byte) bool {
+	rec, ok := g.st.Members[id]
+	if !ok || at <= rec.Out || at <= rec.Back || len(rec.Key) != ed25519.PublicKeySize ||
+		!ed25519.Verify(rec.Key, g.outMessage(id, at), sig) {
+		return false
+	}
+	rec.Out, rec.OutSig = at, bytes.Clone(sig)
+	g.st.Members[id] = rec
+	return true
+}
+
+// markOut is markOutLocked for a member's own word, saved at once.
+func (g *Group) markOut(id string, at int64, sig []byte) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.markOutLocked(id, at, sig) && g.saveLocked() != nil {
+		g.dirty = true
+	}
+}
+
 // leaveMessage is what member id signs when it leaves, at the Unix time at.
 func (g *Group) leaveMessage(id string, at int64) []byte {
 	return member.Message(g.signing.Call+"/leave", uint64(at), []byte(id)) //nolint:gosec // G115: the bits of the time are signed as they are
@@ -716,6 +764,7 @@ const (
 	opApprove = "approve"
 	opRemove  = "remove"
 	opLeave   = "leave"
+	opOut     = "out"
 )
 
 // passTries is how often a decision is sent to one instance before the roster
@@ -729,7 +778,8 @@ type decision struct {
 	ID   string      `json:"id"`
 	Kind member.Kind `json:"kind,omitempty"`
 	Key  []byte      `json:"key,omitempty"`
-	// At and Sig are when a member left and its own signature on it.
+	// At and Sig are when a member left or stepped out and its own
+	// signature on it.
 	At  int64  `json:"at,omitempty"`
 	Sig []byte `json:"sig,omitempty"`
 }
@@ -828,6 +878,10 @@ func (g *Group) decide(d decision, from string, now time.Time) {
 		// nobody can see.
 		if d.ID == from && d.ID != g.self {
 			g.dropLeft(d.ID, d.At, d.Sig)
+		}
+	case opOut:
+		if d.ID == from && d.ID != g.self {
+			g.markOut(d.ID, d.At, d.Sig)
 		}
 	case opRemove:
 		if d.ID == g.self {
