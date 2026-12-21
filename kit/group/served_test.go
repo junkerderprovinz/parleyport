@@ -130,6 +130,10 @@ func TestAStreamCrossesTheRelayAMemberServes(t *testing.T) {
 	serve(s, served.url)
 	waitFor(t, "alpha to follow", following(a, served.url))
 	waitFor(t, "bravo to follow", following(b, served.url))
+	waitFor(t, "alpha to see bravo on the served relay", func() bool {
+		on := a.g.relaysTo(b.id)
+		return len(on) > 0 && on[0] == a.g.follows.Load().c
+	})
 	configured.down()
 
 	const size = 1<<20 + 17
