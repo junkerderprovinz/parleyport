@@ -71,10 +71,18 @@ func (g *Group) callOn(ctx context.Context, via *relay.Client, id, method, path 
 	if len(body) > MaxCallBytes {
 		return 0, nil, ErrTooLarge
 	}
-	until := time.Now().Add(reconnectSettle)
+	// The settle time counts from the first failure, since a call can wait
+	// long on a connection the member already lost and learns so only once
+	// the member is back.
+	var until time.Time
 	for {
 		status, out, err := g.callOnce(ctx, via, id, method, path, body)
-		if err == nil || !g.mayRepeat(id, method, err) || time.Now().After(until) {
+		if err == nil || !g.mayRepeat(id, method, err) {
+			return status, out, err
+		}
+		if until.IsZero() {
+			until = time.Now().Add(reconnectSettle)
+		} else if time.Now().After(until) {
 			return status, out, err
 		}
 		select {

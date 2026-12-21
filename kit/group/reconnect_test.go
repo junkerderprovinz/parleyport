@@ -143,6 +143,35 @@ func TestACallCutOffAfterItReachedTheMemberIsMadeAgainOnlyIfItChangesNothing(t *
 	}
 }
 
+// A call can wait on a connection the member is about to lose, and hears it
+// was cut off only once the member reconnects. A call that changes nothing is
+// made again then, however long it waited.
+func TestACallCutOffLateIsMadeAgain(t *testing.T) {
+	var served atomic.Int32
+	var bravo atomic.Pointer[Group]
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if served.Add(1) == 1 {
+			time.Sleep(reconnectSettle + time.Second)
+			bravo.Load().SetSelf(Self{Name: "bravo", Deployment: "container"})
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	url := relayServer(t)
+	a := open(t, "alpha", setup{relay: url})
+	b := open(t, "bravo", setup{relay: url, noListener: true, app: app})
+	bravo.Store(b.g)
+	waitFor(t, "alpha to see bravo", func() bool { m, _ := memberOf(a.g, b.id); return m.Relay })
+	meet(t, a, b)
+
+	status, _, err := call(t, a, b, http.MethodGet, "/api/job", nil)
+	if err != nil || status != http.StatusNoContent {
+		t.Errorf("call = %d %v, want 204", status, err)
+	}
+	if got := served.Load(); got != 2 {
+		t.Errorf("bravo served the GET %d times, want 2", got)
+	}
+}
+
 // A member off the relay for a moment is called at the address it announced.
 // An address that refuses the connection never got the call, so even one that
 // changes something is made again and reaches the member once it is back.
