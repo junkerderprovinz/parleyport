@@ -33,6 +33,14 @@
 // them with NewKeys. A member names its app itself and keeps the first name
 // it gave, so the permissions keep apps apart, not members that lie about
 // their app.
+//
+// Since holding the phrase is what makes a member, every instance paired on it
+// is in the fortress from the start, and an app paired on a phrase of its own
+// is in one as soon as it opens the fortress with that secret. A member that
+// does not want to take part steps out with StepOut: the others stop listing
+// it but keep its place, its pairing goes on, opened alone with OpenPairing,
+// and Rejoin brings it back on the phrase it holds. Leave ends the membership
+// for good.
 package fortress
 
 import (
@@ -130,13 +138,14 @@ type Pairing struct {
 	// Group is the pairing as the app would open it with group.Open: Store,
 	// and as it needs them Signing, LAN, Kinds, Ports, the answer sizes,
 	// OnChange, Stream and Upload. Previous is the secret of the app's own
-	// phrase when the instance joins the fortress already paired; the
-	// pairing moves to the fortress phrase and keeps who was approved or
-	// taken out. Who joins, as whom and where is the fortress's to set, so
-	// Domain, Secret, Keys, JoinByPhrase, Self, Relay, RelayURL, RelayProxy,
-	// OnRemoved, OnRemove and Vouch stay unset: an instance of the app that
-	// is in the fortress under the same key is paired without anybody
-	// approving it.
+	// phrase when the instance joins a fortress on another phrase already
+	// paired; the pairing moves to the fortress phrase and keeps who was
+	// approved or taken out. A fortress opened on the app's own phrase needs
+	// none, since the pairing's keys stay the same. Who joins, as whom and
+	// where is the fortress's to set, so Domain, Secret, Keys, JoinByPhrase,
+	// Self, Relay, RelayURL, RelayProxy, OnRemoved, OnRemove and Vouch stay
+	// unset: an instance of the app that is in the fortress under the same
+	// key is paired without anybody approving it.
 	Group group.Config
 	// Serve answers the calls of the app's own instances and phones.
 	Serve http.Handler
@@ -425,6 +434,9 @@ func Open(cfg Config) (*Fortress, error) {
 	if err := store.load(); err != nil {
 		return nil, err
 	}
+	if store.doc.Out {
+		return nil, ErrSteppedOut
+	}
 	set := cfg.Keys
 	if len(cfg.Secret) > 0 {
 		set = Domain.Keys(cfg.Secret)
@@ -636,7 +648,7 @@ func (f *Fortress) Members() []Member {
 	defer f.mu.Unlock()
 	out := make([]Member, 0, len(listed))
 	for _, m := range listed {
-		if m.Kind != member.KindInstance && m.Kind != member.KindViewer {
+		if m.Kind != member.KindInstance && m.Kind != member.KindViewer || m.Out {
 			continue
 		}
 		a := f.book.Members[m.ID]

@@ -169,6 +169,8 @@ type splitStore struct {
 type stored struct {
 	Group    json.RawMessage `json:"group,omitempty"`
 	Fortress json.RawMessage `json:"fortress,omitempty"`
+	// Out is set while the instance stepped out, whatever phrase it holds.
+	Out bool `json:"out,omitempty"`
 }
 
 var _ group.Store = (*splitStore)(nil)
@@ -205,6 +207,11 @@ func (s *splitStore) Save(raw []byte) error {
 
 func (s *splitStore) saveFortress(raw []byte) error {
 	return s.save(func(d *stored) { d.Fortress = bytes.Clone(raw) })
+}
+
+// markOut records in the store whether the instance stepped out.
+func (s *splitStore) markOut(out bool) error {
+	return s.save(func(d *stored) { d.Out = out })
 }
 
 // save writes the document with change made, and keeps the change only once

@@ -1,12 +1,15 @@
 // Command fortress lets an app without Go code, such as a plugin written in
 // shell, take part in a fortress: join it with the phrase, list the members,
-// read their status, ask one of them to run an action, take one out and leave.
+// read their status, ask one of them to run an action, take one out, step out
+// for a while and leave.
 //
 //	fortress join -dir DIR -app ID -name DEVICE [-relay URL|off] [-lan] [-uses a.b,c.d] [-icon logo.svg] < phrase
 //	fortress members -dir DIR [-json] [-wait 5s]
 //	fortress status -dir DIR [-json] [-lang de] [-wait 5s]
 //	fortress act -dir DIR [-wait 5s] MEMBER ACTION [BODY]
 //	fortress remove -dir DIR [-wait 5s] MEMBER
+//	fortress out -dir DIR [-wait 5s]
+//	fortress rejoin -dir DIR
 //	fortress leave -dir DIR [-wait 5s]
 //	fortress components [-json] [-lang de]
 //
@@ -18,7 +21,11 @@
 // command follows on its own, as the same member, for 30 days; joining again
 // with the new phrase does the same any time. remove prints the member it
 // takes out as JSON and returns once the members in reach took the removal;
-// DIR keeps it out on every command after. leave tells the members in reach
+// DIR keeps it out on every command after. out steps out of the fortress:
+// the members in reach stop listing this one, DIR keeps the membership, and
+// every command but rejoin, join and leave exits with 4, steppedOut on
+// standard error. rejoin comes back without the phrase, and the members list
+// it again on the next command. leave tells the members in reach
 // that this one left, so they drop it rather than list it as away, and
 // forgets DIR. Every command but join takes part for as long as it runs,
 // waits up to -wait for the members to show, and leaves. A command that finds
@@ -75,6 +82,9 @@ var errRemoved = errors.New("this member was taken out of the fortress; join aga
 // taken out and the phrase has not changed since; it exits with 3.
 var errShutOut = errors.New(group.ClosedUntilNewPhrase + ": the fortress takes no new member until its phrase changes; join again with the new phrase once it has")
 
+// errSteppedOut is a command for a member that stepped out; it exits with 4.
+var errSteppedOut = errors.New("steppedOut: this member stepped out of the fortress; run fortress rejoin to come back")
+
 // removedHere is all that stays in DIR of a membership another member ended,
 // so the plugin can still say so on its next run.
 const removedHere = "removed-here"
@@ -97,6 +107,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case errors.Is(err, errShutOut):
 		_, _ = fmt.Fprintln(stderr, "fortress:", err)
 		return 3
+	case errors.Is(err, fortress.ErrSteppedOut):
+		_, _ = fmt.Fprintln(stderr, "fortress:", errSteppedOut)
+		return 4
 	default:
 		// The fortress package already starts its errors with the command's
 		// name.
@@ -107,7 +120,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: fortress join|members|status|act|remove|leave -dir DIR, or fortress components", errUsage)
+		return fmt.Errorf("%w: fortress join|members|status|act|remove|out|rejoin|leave -dir DIR, or fortress components", errUsage)
 	}
 	verb, args := args[0], args[1:]
 	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
@@ -170,7 +183,16 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 			return fmt.Errorf("%w: remove MEMBER", errUsage)
 		}
 		return withFortress(ctx, *dir, *wait, func(f *fortress.Fortress) error { return remove(f, stdout, rest[0]) })
+	case "out":
+		return withFortress(ctx, *dir, *wait, func(f *fortress.Fortress) error { return f.StepOut() })
+	case "rejoin":
+		return rejoin(*dir)
 	case "leave":
+		// A member that stepped out comes back for the members in reach to
+		// hear it leave.
+		if err := rejoin(*dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		err := withFortress(ctx, *dir, *wait, func(f *fortress.Fortress) error {
 			f.Leave()
 			return nil
@@ -213,6 +235,19 @@ func join(dir string, m fortress.Membership, stdin io.Reader) error {
 		return err
 	}
 	return nil
+}
+
+// rejoin takes the member kept in dir back into the fortress it stepped out
+// of.
+func rejoin(dir string) error {
+	cfg, err := fortress.Load(dir)
+	if err != nil {
+		return err
+	}
+	if cfg.LAN != nil {
+		_ = cfg.LAN.Close()
+	}
+	return fortress.Rejoin(cfg.Store)
 }
 
 // withFortress joins the fortress kept in dir, waits for its members and runs

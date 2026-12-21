@@ -97,6 +97,9 @@ func Join(dir string, secret []byte, m Membership) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // G703: the operator names the directory
 		return err
 	}
+	if err := Rejoin(cfg.Store); err != nil {
+		return err
+	}
 	f, err := Open(cfg)
 	if err != nil {
 		return err
