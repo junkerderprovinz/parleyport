@@ -82,9 +82,9 @@ const en = {
   leaveButton: 'Leave',
   aboutTitle: 'About ParleyPort',
   aboutBody:
-    'A one-knight crusade: good-looking open-source tools that did not exist in the shape I wanted, built until nothing is missing. It is free, with no accounts, no telemetry, no ads and no paid tier. No asterisk anywhere. Nothing readable ever leaves your own walls. Forged on evenings and weekends, with heart and stubbornness.',
+    'I forge ParleyPort all on my own, in my spare time, at a desk that has seen better castles. I\'m a simple knight without a full treasury, and my apps don\'t earn me a single coin. Every line of code, every translation and every bug I fix comes out of my free hours.',
   aboutCoffee:
-    'If ParleyPort has earned a place on your server or computer, toss a coin to your knight: it helps cover the costs and keeps the project alive. It also makes this knight\'s heart beat a little faster. Three ways below, whichever suits you.',
+    'If ParleyPort serves you well, toss a coin to your knight. It really helps, keeps the fire in the forge burning and pays for the coffee or the cola. Depends on my mood.',
   coffeeButton: 'Buy me a coffee',
   paypal: 'PayPal',
   crypto: 'Crypto',
@@ -181,9 +181,9 @@ const de: Strings = {
   leaveButton: 'Verlassen',
   aboutTitle: 'Über ParleyPort',
   aboutBody:
-    'Ein einzelner Ritter, ein Feldzug: ansehnliche quelloffene Werkzeuge, die es in der Form, die ich wollte, nicht gab, gebaut, bis nichts mehr fehlt. Alles kostenlos, ohne Konten, ohne Telemetrie, ohne Werbung, ohne Bezahlstufen. Nirgends ein Sternchen. Nichts Lesbares verlässt je deine eigenen Mauern. An Abenden und Wochenenden geschmiedet, mit Herz und Dickkopf.',
+    'ParleyPort schmiede ich ganz allein, in meiner Freizeit, an einem Schreibtisch, der schon bessere Burgen gesehen hat. Ich bin ein einfacher Ritter ohne volle Schatzkammer und meine Apps bringen mir keinen einzigen Taler ein. Jede Zeile Code, jede Übersetzung und jeder gefixte Fehler entsteht in meinen freien Stunden.',
   aboutCoffee:
-    'Wenn sich ParleyPort einen Platz auf deinem Server oder Rechner verdient hat: wirf deinem Ritter eine Münze zu. Sie hilft, die Kosten zu decken, und hält das Projekt am Leben. Und sie lässt das Herz dieses Ritters etwas höher schlagen. Drei Wege stehen unten, nimm den, der dir passt.',
+    'Leistet dir ParleyPort treue Dienste, dann wirf deinem Ritter eine Münze zu. Das hilft mir wirklich, hält das Feuer in der Schmiede am Brennen und zahlt den Kaffee oder die Spezi. Je nach Laune.',
   coffeeButton: 'Kaffee spendieren',
   paypal: 'PayPal',
   crypto: 'Krypto',
