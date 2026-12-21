@@ -258,6 +258,29 @@ func TestAMemberWaitingForApprovalIsNotFollowed(t *testing.T) {
 	waitFor(t, "alpha to follow papa once approved", following(a, served.url))
 }
 
+func TestAMemberApprovedByImportIsFollowedAtOnce(t *testing.T) {
+	configured := switchableRelay(t)
+	served := switchableRelay(t)
+	a := open(t, "alpha", setup{relay: configured.url, noListener: true})
+	p := open(t, "papa", setup{relay: configured.url, noListener: true})
+	waitFor(t, "alpha to see papa", func() bool { m, _ := memberOf(a.g, p.id); return m.Relay })
+	_, _, _ = call(t, p, a, http.MethodGet, "/api/whoami", nil)
+	_, _, _ = call(t, a, p, http.MethodGet, "/api/whoami", nil)
+	if err := p.g.Approve(a.id); err != nil {
+		t.Fatal(err)
+	}
+	serve(p, served.url)
+	waitFor(t, "papa to dial the relay it serves", following(p, served.url))
+	time.Sleep(time.Second)
+
+	m, _ := memberOf(a.g, p.id)
+	m.State = StateApproved
+	if err := a.g.Import(Roster{Members: []Member{m}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "alpha to follow papa once imported", following(a, served.url))
+}
+
 // A member that was away while another started serving a relay finds the
 // others on its own relay when it comes back, and follows once it heard.
 func TestAMemberAwayWhileTheRelayMovedFindsTheOthers(t *testing.T) {

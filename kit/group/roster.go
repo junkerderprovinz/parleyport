@@ -96,6 +96,9 @@ func (g *Group) Import(r Roster) error {
 		}
 	}
 	g.mu.Unlock()
+	if changed {
+		g.poke()
+	}
 	if g.onRemove != nil {
 		for _, id := range gone {
 			g.onRemove(id)
