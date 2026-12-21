@@ -135,11 +135,18 @@ func TestAMemberAskedBeforeItsLinkTellsItsAddressOnceUp(t *testing.T) {
 	delete(a.g.wideAsked, b.id)
 	a.g.mu.Unlock()
 	a.g.poke()
-	waitFor(t, "alpha to ask bravo", func() bool {
+	// A greeting still out to bravo's old address holds alpha's loop for up
+	// to a call's timeout before it asks.
+	asked := func() bool {
 		a.g.mu.Lock()
 		defer a.g.mu.Unlock()
-		return !a.g.wideAsked[b.id].IsZero()
-	})
+		return !a.g.wideAsked[b.id].IsZero() || a.g.wide[b.id] != ""
+	}
+	for deadline := time.Now().Add(callTimeout + 5*time.Second); !asked(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("alpha never asked bravo for its address")
+		}
+	}
 	if a.g.wideOf(b.id) != "" {
 		t.Skip("bravo linked again before alpha asked")
 	}
