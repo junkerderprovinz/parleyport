@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -357,6 +358,7 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 // The reasons Join turns a connection away, which the close frame carries.
 var (
 	errJoinedTwice = errors.New("this connection has already joined")
+	errHungUp      = errors.New("the client hung up")
 	errGroupFull   = errors.New("too many instances are already connected with this relay key")
 	errIDTaken     = errors.New("another connection holds this id; only one that proves the key behind it takes its place")
 	errConfinedID  = errors.New("this relay key is kept to one instance, and only a connection that proves its key announces its id")
@@ -686,9 +688,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	hello, err := readHello(r.Context(), c)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
 			log.Printf("relay: a connection sent no hello within %s", helloTimeout)
-		} else {
+		case errors.Is(err, errHungUp):
+			// It tried no key and holds nothing open, so it is no failure.
+			_ = c.CloseNow()
+			return
+		default:
 			log.Printf("relay: a connection ended before its hello was accepted: %v", err)
 		}
 		s.failHandshake(addr)
@@ -725,6 +732,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// hungUp reports whether a read failed because the client went away, rather
+// than for something it sent or kept from sending.
+func hungUp(err error) bool {
+	var op *net.OpError
+	switch websocket.CloseStatus(err) {
+	case websocket.StatusNormalClosure, websocket.StatusGoingAway:
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &op)
+}
+
 // readHello consumes the frame that authenticates a connection, on its own
 // deadline, so an unauthenticated socket costs one goroutine for helloTimeout
 // at most.
@@ -733,6 +751,9 @@ func readHello(ctx context.Context, c *websocket.Conn) (Hello, error) {
 	defer cancel()
 	_, frame, err := c.Read(ctx)
 	if err != nil {
+		if hungUp(err) {
+			return Hello{}, fmt.Errorf("%w: %w", errHungUp, err)
+		}
 		return Hello{}, err
 	}
 	env, err := Decode(frame)

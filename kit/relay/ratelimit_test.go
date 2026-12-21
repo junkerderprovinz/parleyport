@@ -327,3 +327,59 @@ func TestLimiterSweepsOnTheRequestPath(t *testing.T) {
 		t.Fatalf("%d records left after a request came in past the retention bound, want 0", n)
 	}
 }
+
+// A client that hangs up before its hello, as one does that stops following a
+// relay while it dials, has tried no key and holds nothing open.
+func TestAClientThatHangsUpBeforeItsHelloIsNotBlocked(t *testing.T) {
+	relay := New()
+	srv := httptest.NewServer(relay)
+	t.Cleanup(srv.Close)
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/relay/connect"
+	dial := func() (*websocket.Conn, *http.Response, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+		defer cancel()
+		return websocket.Dial(ctx, url, nil)
+	}
+
+	for i := range 2 * failsBeforeBlock {
+		c, _, err := dial()
+		if err != nil {
+			t.Fatalf("dial %d: %v", i, err)
+		}
+		readFrame(t, c, TypeChallenge)
+		_ = c.CloseNow()
+	}
+	// The relay notices each hang-up a moment after it happened.
+	time.Sleep(time.Second)
+	c, resp, err := dial()
+	if err != nil {
+		t.Fatalf("a client that hung up before its hello is refused: %v %v", err, resp)
+	}
+	_ = c.CloseNow()
+}
+
+func TestAClientThatSendsAnOversizedFirstFrameStillCountsAsFailing(t *testing.T) {
+	srv := httptest.NewServer(New())
+	t.Cleanup(srv.Close)
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/relay/connect"
+	frame, _ := Encode(TypeHello, Hello{Key: strings.Repeat("k", 5<<10), Announce: Announce{InstanceID: alphaID}})
+	for i := range failsBeforeBlock {
+		ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+		c, _, err := websocket.Dial(ctx, url, nil)
+		if err != nil {
+			cancel()
+			t.Fatalf("dial %d: %v", i, err)
+		}
+		readFrame(t, c, TypeChallenge)
+		_ = c.Write(ctx, websocket.MessageText, frame)
+		_, _, _ = c.Read(ctx)
+		cancel()
+		_ = c.CloseNow()
+	}
+	time.Sleep(time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+	defer cancel()
+	if _, resp, err := websocket.Dial(ctx, url, nil); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("after %d oversized first frames the dial got %v, want 429", failsBeforeBlock, err)
+	}
+}
