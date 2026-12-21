@@ -419,6 +419,14 @@ func TestAPluginKnownBeforeTwoRemovalsFollowsTheChange(t *testing.T) {
 	secret := changePhrase(t, url, a, b)
 
 	p.f = reopenKeysOnly(t, p, url, Domain.Keys(testSecret))
+	// Bravo may not have heard from the plugin since the removals and then
+	// rightly hands it nothing, so the keys have to come from alpha.
+	waitFor(t, "the plugin to learn alpha moved", func() bool {
+		m, _ := pairedWith(p.f.group, a.id)
+		p.f.mu.Lock()
+		defer p.f.mu.Unlock()
+		return m.Online() && p.f.book.Members[a.id].Moved
+	})
 	set, err := newKeys(t, p)
 	if err != nil {
 		t.Fatalf("the plugin, a member since before both removals, got no new keys: %v", err)
