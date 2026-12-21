@@ -127,9 +127,10 @@ func (g *Group) keepLinked(key ed25519.PrivateKey) {
 					break
 				}
 				g.linkedUp()
+				up := time.Now()
 				_ = w.node.HandleConn(conn, hub)
 				g.stir()
-				wait = linkRetry
+				wait = relinkWait(wait, time.Since(up))
 			case errors.Is(err, relay.ErrNoYggdrasil):
 				wait = oldRelayRetry
 			default:
@@ -144,6 +145,15 @@ func (g *Group) keepLinked(key ed25519.PrivateKey) {
 	}
 }
 
+// relinkWait is how long to wait before linking again after a link that held
+// for held. A link that ends soon is no reason to hammer the relay.
+func relinkWait(wait, held time.Duration) time.Duration {
+	if held >= linkRetryMax {
+		return linkRetry
+	}
+	return min(2*wait, linkRetryMax)
+}
+
 // linkedUp has every member asked for its Yggdrasil address once the link
 // that is starting counts, since this instance can then use theirs and tell
 // its own.
@@ -151,6 +161,9 @@ func (g *Group) linkedUp() {
 	g.mu.Lock()
 	clear(g.wideAsked)
 	g.mu.Unlock()
+	if !g.linkWaiting.CompareAndSwap(false, true) {
+		return
+	}
 	g.wg.Go(func() {
 		for !g.linked() {
 			select {
@@ -159,6 +172,7 @@ func (g *Group) linkedUp() {
 			case <-time.After(10 * time.Millisecond):
 			}
 		}
+		g.linkWaiting.Store(false)
 		g.poke()
 	})
 }

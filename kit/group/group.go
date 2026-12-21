@@ -284,21 +284,23 @@ func (e *StatusError) Error() string {
 
 // Group is this instance's side of its group.
 type Group struct {
-	serve       http.Handler
-	stream      http.Handler
-	upload      http.Handler
-	self        string
-	identity    member.Identity
-	signing     keys.Signing
-	frameKey    []byte
-	peerAuth    []byte
-	headers     headers
-	info        Self
-	store       Store
-	lan         *lan.Service
-	client      *relay.Client
-	yggUp       atomic.Pointer[wideNode]
-	yggMu       sync.Mutex
+	serve    http.Handler
+	stream   http.Handler
+	upload   http.Handler
+	self     string
+	identity member.Identity
+	signing  keys.Signing
+	frameKey []byte
+	peerAuth []byte
+	headers  headers
+	info     Self
+	store    Store
+	lan      *lan.Service
+	client   *relay.Client
+	yggUp    atomic.Pointer[wideNode]
+	yggMu    sync.Mutex
+	// linkWaiting is set while a goroutine waits for the link to count.
+	linkWaiting atomic.Bool
 	relayURL    string
 	proxy       *url.URL
 	punches     chan struct{}
@@ -352,6 +354,9 @@ type Group struct {
 	wide map[string]string
 	// wideAsked is when each member was last asked for its Yggdrasil address.
 	wideAsked map[string]time.Time
+	// wideOwed are the members that asked for this instance's Yggdrasil
+	// address while it had none to tell.
+	wideOwed map[string]bool
 	// direct are the members linked to this instance's node over a punched
 	// path, punched when this instance last tried.
 	direct   map[string]bool
@@ -476,6 +481,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		addrs:       map[string]*remoteAddr{},
 		wide:        map[string]string{},
 		wideAsked:   map[string]time.Time{},
+		wideOwed:    map[string]bool{},
 		direct:      map[string]bool{},
 		punched:     map[string]time.Time{},
 		punches:     make(chan struct{}, maxPunches),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -121,5 +122,56 @@ func TestAMemberWithoutANodeIsReachedThroughTheRelay(t *testing.T) {
 	status, body, err = call(t, b, a, http.MethodPost, "/api/echo", []byte("and back"))
 	if err != nil || status != http.StatusOK || string(body) != "and back" {
 		t.Fatalf("a call from a member without a node = %d %q %v", status, body, err)
+	}
+}
+
+// A member asked for its Yggdrasil address while it has no link answers
+// without one, and tells it once its link is up rather than a tick later.
+func TestAMemberAskedBeforeItsLinkTellsItsAddressOnceUp(t *testing.T) {
+	a, b, _ := yggPair(t)
+	b.g.stopYggdrasil()
+	a.g.mu.Lock()
+	delete(a.g.wide, b.id)
+	delete(a.g.wideAsked, b.id)
+	a.g.mu.Unlock()
+	a.g.poke()
+	waitFor(t, "alpha to ask bravo", func() bool {
+		a.g.mu.Lock()
+		defer a.g.mu.Unlock()
+		return !a.g.wideAsked[b.id].IsZero()
+	})
+	if a.g.wideOf(b.id) != "" {
+		t.Skip("bravo linked again before alpha asked")
+	}
+	waitFor(t, "alpha to hear bravo's address", func() bool { return a.g.wideOf(b.id) != "" })
+}
+
+// Links that end before they count must not leave a waiter behind each.
+func TestLinksThatEndAtOnceLeaveOneWaiterForTheLink(t *testing.T) {
+	a := open(t, "alpha", setup{})
+	before := runtime.NumGoroutine()
+	for range 50 {
+		a.g.linkedUp()
+	}
+	time.Sleep(50 * time.Millisecond)
+	if grew := runtime.NumGoroutine() - before; grew > 1 {
+		t.Errorf("%d goroutines wait for a link that %d attempts started, want one", grew, 50)
+	}
+}
+
+func TestALinkThatEndsSoonIsTriedAgainLaterEachTime(t *testing.T) {
+	wait := linkRetry
+	for range 3 {
+		next := relinkWait(wait, time.Second)
+		if next <= wait {
+			t.Fatalf("after a link of a second the wait went from %s to %s, want longer", wait, next)
+		}
+		wait = next
+	}
+	if got := relinkWait(linkRetryMax, time.Second); got != linkRetryMax {
+		t.Errorf("the wait grew to %s, want at most %s", got, linkRetryMax)
+	}
+	if got := relinkWait(linkRetryMax, time.Hour); got != linkRetry {
+		t.Errorf("after a link of an hour the wait is %s, want %s", got, linkRetry)
 	}
 }

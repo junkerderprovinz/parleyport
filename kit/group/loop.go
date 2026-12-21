@@ -75,7 +75,8 @@ func (g *Group) tick(now time.Time) {
 // calls. A group for the vouched alone, or closed to newcomers, greets
 // nobody it does not know, since the greeting would tell a stranger who it
 // is. An approved member is greeted again while its Yggdrasil address is
-// missing and this instance has a link to use it, and every servedEvery, as
+// missing and this instance has a link to use it, once that link is up when
+// it asked for this instance's address before, and every servedEvery, as
 // each greeting between approved members tells the relay either serves.
 func (g *Group) greet(ctx context.Context, now time.Time) {
 	g.mu.Lock()
@@ -95,8 +96,9 @@ func (g *Group) greet(ctx context.Context, now time.Time) {
 		}
 		stranger := !closed && !g.heard[id] && now.Sub(g.greeted[id]) >= greetEvery
 		wideless := wide && m.State == StateApproved && g.wide[id] == "" && now.Sub(g.wideAsked[id]) >= greetEvery
+		owed := wide && m.State == StateApproved && g.wideOwed[id]
 		served := m.State == StateApproved && now.Sub(g.servedAsked[id]) >= servedEvery
-		if !stranger && !wideless && !served {
+		if !stranger && !wideless && !owed && !served {
 			continue
 		}
 		approved[id] = m.State == StateApproved
@@ -140,6 +142,9 @@ func (g *Group) greet(ctx context.Context, now time.Time) {
 			g.mu.Lock()
 			if g.info.ServedRelay == served {
 				g.servedAsked[id] = now
+			}
+			if in.Ygg != "" {
+				delete(g.wideOwed, id)
 			}
 			g.mu.Unlock()
 			g.noteServed(id, h.Relay)

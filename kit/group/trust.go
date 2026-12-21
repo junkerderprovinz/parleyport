@@ -843,7 +843,13 @@ func (g *Group) internal(ctx context.Context, caller Caller, call relay.ProxyCal
 				g.noteServed(caller.ID, *in.Relay)
 			}
 		}
-		return http.StatusOK, g.hello(true)
+		out := g.hello(true)
+		if caller.Kind == member.KindInstance && !g.linked() {
+			g.mu.Lock()
+			g.wideOwed[caller.ID] = true
+			g.mu.Unlock()
+		}
+		return http.StatusOK, out
 	case call.Path == decisionPath && call.Method == http.MethodPost && instance:
 		var d decision
 		if json.Unmarshal(call.Body, &d) != nil {
