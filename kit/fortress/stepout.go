@@ -37,6 +37,17 @@ func SteppedOut(store group.Store) (bool, error) {
 	return s.doc.Out, nil
 }
 
+// MarkOut records that the instance whose fortress store is store stepped
+// out, without opening the fortress, for an instance that was out and follows
+// its group into a new one. Until Rejoin, Open returns ErrSteppedOut.
+func MarkOut(store group.Store) error {
+	s := &splitStore{store: store}
+	if err := s.load(); err != nil {
+		return err
+	}
+	return s.markOut(true)
+}
+
 // Rejoin takes the instance whose fortress store is store back into the
 // fortress it stepped out of, with no new phrase. Open opens it again, and the
 // members list it once it calls them.

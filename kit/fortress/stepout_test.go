@@ -192,3 +192,32 @@ func TestAnAppPairedOnItsOwnPhraseIsInTheFortressOnTheSameWords(t *testing.T) {
 func ctxShort() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 2*time.Second)
 }
+
+// An instance that was out and follows its group into a new fortress stays out
+// there without opening it first.
+func TestAnInstanceMarkedOutBeforeItOpensStaysOut(t *testing.T) {
+	a := open(t, "alpha", "alpha-1", setup{})
+	if err := a.f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := &memStore{}
+	if err := MarkOut(store); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := SteppedOut(store); err != nil || !out {
+		t.Errorf("SteppedOut = %v, %v, want true", out, err)
+	}
+	cfg := config(t, a, setup{})
+	cfg.Store = store
+	if _, err := Open(cfg); !errors.Is(err, ErrSteppedOut) {
+		t.Fatalf("Open after MarkOut = %v, want ErrSteppedOut", err)
+	}
+	if err := Rejoin(store); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Open(cfg)
+	if err != nil {
+		t.Fatalf("Open after Rejoin: %v", err)
+	}
+	_ = f.Close()
+}
