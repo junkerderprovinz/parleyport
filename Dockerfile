@@ -1,7 +1,7 @@
 # ParleyPort keeps no state except, in domain mode, its Let's Encrypt
 # certificates, so the only volume is the certificate cache.
 
-FROM golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
+FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./
