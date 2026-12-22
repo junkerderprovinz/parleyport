@@ -26,7 +26,7 @@ func open(t *testing.T, path string, key []byte) *sealeddb.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 
@@ -82,7 +82,7 @@ func TestNothingInTheFolderReadsInTheClear(t *testing.T) {
 	if got := leaks(t, filepath.Dir(path)); got != nil {
 		t.Errorf("readable while open: %v", got)
 	}
-	db.Close()
+	_ = db.Close()
 	if got := leaks(t, filepath.Dir(path)); got != nil {
 		t.Errorf("readable once closed: %v", got)
 	}
@@ -95,7 +95,7 @@ func TestAnotherKeyIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	db := open(t, path, key)
 	fill(t, db)
-	db.Close()
+	_ = db.Close()
 	for name, wrong := range map[string][]byte{"another key": bytes.Repeat([]byte{8}, sealeddb.KeySize), "no key": nil} {
 		if _, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: wrong}); !errors.Is(err, sealeddb.ErrKey) {
 			t.Errorf("%s: %v, want ErrKey", name, err)
@@ -110,7 +110,7 @@ func TestAPlainDatabaseIsTakenOver(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	plain := open(t, path, nil)
 	fill(t, plain)
-	plain.Close()
+	_ = plain.Close()
 	if leaks(t, filepath.Dir(path)) == nil {
 		t.Fatal("without a key the database should be readable")
 	}
@@ -127,7 +127,7 @@ func TestAPlainDatabaseIsTakenOver(t *testing.T) {
 	if err := db.QueryRowContext(t.Context(), `INSERT INTO files (name) VALUES ('x') RETURNING id`).Scan(&next); err != nil || next != 501 {
 		t.Errorf("the next id is %d (%v), want 501", next, err)
 	}
-	db.Close()
+	_ = db.Close()
 	if got := leaks(t, filepath.Dir(path)); got != nil {
 		t.Errorf("readable afterwards: %v", got)
 	}
@@ -140,7 +140,7 @@ func TestAnEncryptedDatabaseGoesBackToTheClear(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	plain := open(t, path, nil)
 	fill(t, plain)
-	plain.Close()
+	_ = plain.Close()
 	for _, clear := range []bool{false, true, true, false} {
 		db, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key, Clear: clear})
 		if err != nil {
@@ -149,7 +149,7 @@ func TestAnEncryptedDatabaseGoesBackToTheClear(t *testing.T) {
 		if n := count(t, db); n != 500 {
 			t.Errorf("clear %v: %d rows, want 500", clear, n)
 		}
-		db.Close()
+		_ = db.Close()
 		if got := leaks(t, filepath.Dir(path)); (got != nil) != clear {
 			t.Errorf("clear %v: readable files are %v", clear, got)
 		}
@@ -162,7 +162,7 @@ func TestAnOpenDatabaseIsSealedWhileItIsWrittenTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	fill(t, db)
 
 	stop := make(chan struct{})
@@ -192,7 +192,7 @@ func TestAnOpenDatabaseIsSealedWhileItIsWrittenTo(t *testing.T) {
 	if n := count(t, db); n != 500+wrote {
 		t.Errorf("%d rows, want %d", n, 500+wrote)
 	}
-	db.Close()
+	_ = db.Close()
 	if found := leaks(t, filepath.Dir(path)); found != nil {
 		t.Errorf("readable files are left: %v", found)
 	}
@@ -204,7 +204,7 @@ func TestADatabaseWithARunningReaderStaysInItsForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	fill(t, db)
 	rows, err := db.QueryContext(t.Context(), `SELECT name FROM files`)
 	if err != nil {
@@ -216,7 +216,7 @@ func TestADatabaseWithARunningReaderStaysInItsForm(t *testing.T) {
 	if err := db.Reseal(soon, false); err == nil {
 		t.Error("the database was replaced under a reader")
 	}
-	rows.Close()
+	_ = rows.Close()
 	if n := count(t, db); n != 500 {
 		t.Errorf("%d rows, want 500", n)
 	}
@@ -252,14 +252,14 @@ func TestADatabaseInUseChangesItsFormLater(t *testing.T) {
 	second := open(t, path, key)
 	exec(t, second, `INSERT INTO files (name) VALUES (?)`, secretName)
 	exec(t, old, `INSERT INTO files (name) VALUES (?)`, secretName)
-	old.Close()
+	_ = old.Close()
 	if err := second.Reseal(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, second); n != 502 {
 		t.Errorf("%d rows, want 502", n)
 	}
-	second.Close()
+	_ = second.Close()
 	if found := leaks(t, filepath.Dir(path)); found != nil {
 		t.Errorf("readable files are left: %v", found)
 	}
@@ -269,7 +269,7 @@ func TestSeveralStartsTakeItOverOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	plain := open(t, path, nil)
 	fill(t, plain)
-	plain.Close()
+	_ = plain.Close()
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
@@ -278,7 +278,7 @@ func TestSeveralStartsTakeItOverOnce(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			defer db.Close()
+			defer func() { _ = db.Close() }()
 			if _, err := db.ExecContext(t.Context(), `INSERT INTO files (name) VALUES (?)`, secretName); err != nil {
 				t.Error(err)
 			}
@@ -295,7 +295,7 @@ func TestADamagedDatabaseStaysAsItIs(t *testing.T) {
 	plain := open(t, path, nil)
 	fill(t, plain)
 	exec(t, plain, `PRAGMA wal_checkpoint(TRUNCATE)`)
-	plain.Close()
+	_ = plain.Close()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

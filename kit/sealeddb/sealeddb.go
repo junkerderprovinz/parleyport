@@ -275,7 +275,7 @@ func convertInto(ctx context.Context, path, pathKey, next, nextKey string, wait 
 	if err != nil {
 		return err
 	}
-	defer from.Close()
+	defer func() { _ = from.Close() }()
 	from.SetMaxOpenConns(1)
 	for _, q := range []string{`BEGIN EXCLUSIVE`, `COMMIT`} {
 		if _, err := from.ExecContext(ctx, q); err != nil {
@@ -289,7 +289,7 @@ func convertInto(ctx context.Context, path, pathKey, next, nextKey string, wait 
 	if err != nil {
 		return err
 	}
-	defer to.Close()
+	defer func() { _ = to.Close() }()
 	if err := same(ctx, from, to); err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func convertInto(ctx context.Context, path, pathKey, next, nextKey string, wait 
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return f.Sync()
 }
 
@@ -363,7 +363,7 @@ func isAs(path string, clear bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	head := make([]byte, 16)
 	if _, err := io.ReadFull(f, head); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {

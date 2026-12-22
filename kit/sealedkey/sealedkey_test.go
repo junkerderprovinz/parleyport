@@ -140,6 +140,9 @@ func TestARecoveryCodeOpensTheKeyOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key.json")
 	b := open(t, path, on("server-one"))
 	key := keyOf(t, b)
+	if err := b.SetPassword("", "forgotten"); err != nil {
+		t.Fatal(err)
+	}
 	codes, err := b.NewCodes()
 	if err != nil || len(codes) != 5 || b.State().Codes != 5 {
 		t.Fatalf("codes = %q, %v", codes, err)
@@ -164,20 +167,51 @@ func TestARecoveryCodeOpensTheKeyOnce(t *testing.T) {
 	}
 }
 
-func TestTheLastCodeLeavesNoOtherWayIn(t *testing.T) {
+func TestTheCodesGoWithTheLastPassword(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key.json")
-	codes, err := open(t, path, on("server-one")).NewCodes()
+	b := open(t, path, on("server-one"))
+	if _, err := b.NewCodes(); !errors.Is(err, ErrNoPassword) {
+		t.Errorf("codes without a password = %v", err)
+	}
+	for _, account := range []string{"", "anna"} {
+		if err := b.SetPassword(account, "open sesame"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.NewCodes(); err != nil {
+		t.Fatal(err)
+	}
+	for i, account := range []string{"", "anna"} {
+		if err := b.RemovePassword(account); err != nil {
+			t.Fatal(err)
+		}
+		if s := b.State(); (s.Codes == 0) != (i == 1) || s.Recoverable != (i == 0) || s.Readable != (i == 1) {
+			t.Errorf("state after %d removed passwords = %+v", i+1, s)
+		}
+	}
+}
+
+func TestEveryCodeCanBeUsedUp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	b := open(t, path, on("server-one"))
+	if err := b.SetPassword("", "forgotten"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := b.NewCodes()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, code := range codes {
-		b := open(t, path, on(fmt.Sprint("moved ", i)))
-		if err := b.Unlock(code); err != nil {
+		moved := open(t, path, on(fmt.Sprint("moved ", i)))
+		if err := moved.Unlock(code); err != nil {
 			t.Fatal(err)
 		}
-		if s := b.State(); s.Recoverable != (i < len(codes)-1) || s.Readable == s.Recoverable {
+		if s := moved.State(); s.Codes != len(codes)-1-i || !s.Recoverable {
 			t.Errorf("state after code %d = %+v", i+1, s)
 		}
+	}
+	if err := open(t, path, on("moved on")).Unlock("forgotten"); err != nil {
+		t.Errorf("the password after the last code = %v", err)
 	}
 }
 

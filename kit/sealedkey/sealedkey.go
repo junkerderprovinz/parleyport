@@ -4,7 +4,7 @@
 // The same machine opens the file by itself, so the app starts its scheduled
 // work after a restart without anyone signing in. Moved to another machine,
 // the file opens with a password of the app or with a recovery code, and is
-// sealed to the new machine from then on. Until there is either, or where the
+// sealed to the new machine from then on. Until there is a password, or where the
 // machine has nothing to seal to, the key stays readable in the file and State
 // says so.
 package sealedkey
@@ -38,6 +38,9 @@ var (
 	// ErrWrong is returned for a secret that is neither a password nor a
 	// recovery code of the key.
 	ErrWrong = errors.New("sealedkey: the secret does not open the key")
+	// ErrNoPassword is returned for recovery codes while there is no password
+	// they could stand in for.
+	ErrNoPassword = errors.New("sealedkey: recovery codes need a password first")
 )
 
 // Options is what an app gives Open.
@@ -49,8 +52,8 @@ type Options struct {
 	// with a system key store returns a secret it keeps there.
 	Machine func() []string
 	// Sole lets Machine be the only way in, for a secret in a system key store.
-	// Otherwise the key stays readable until there is a password or a recovery
-	// code, since a new mainboard would lose it.
+	// Otherwise the key stays readable until there is a password, since a new
+	// mainboard would lose it.
 	Sole bool
 	// Adopt is the key of an install that has had one so far, taken over while
 	// there is no file. Empty draws a new key.
@@ -75,8 +78,8 @@ type State struct {
 	Locked bool
 	// Readable is set while the key lies unsealed in the file.
 	Readable bool
-	// Recoverable is set while a password or a recovery code opens the key on
-	// another machine. An app seals what nobody can do without only then.
+	// Recoverable is set while a password opens the key on another machine. An
+	// app seals what nobody can do without only then.
 	Recoverable bool
 	// Codes is how many recovery codes are left.
 	Codes int
@@ -169,7 +172,7 @@ func (f file) codes() int {
 	return len(f.Codes.Boxes)
 }
 
-func (f file) recoverable() bool { return len(f.Passwords) > 0 || f.Codes != nil }
+func (f file) recoverable() bool { return len(f.Passwords) > 0 }
 
 // seals reports whether the key of f is sealed to the machine.
 func (b *Box) seals(f file) bool {
@@ -247,7 +250,8 @@ func (b *Box) SetPassword(account, password string) error {
 	})
 }
 
-// RemovePassword takes the seal of an account away whose password is gone.
+// RemovePassword takes the seal of an account away whose password is gone. The
+// recovery codes go with the last one.
 func (b *Box) RemovePassword(account string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -260,6 +264,9 @@ func (b *Box) RemovePassword(account string) error {
 	return b.change(func(f *file) error {
 		f.Passwords = maps.Clone(f.Passwords)
 		delete(f.Passwords, account)
+		if len(f.Passwords) == 0 {
+			f.Codes = nil
+		}
 		return nil
 	})
 }
@@ -269,8 +276,11 @@ func (b *Box) RemovePassword(account string) error {
 func (b *Box) NewCodes() ([]string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.key == nil {
+	switch {
+	case b.key == nil:
 		return nil, ErrLocked
+	case !b.file.recoverable():
+		return nil, ErrNoPassword
 	}
 	codes, plain := make([]string, codeCount), make([]string, codeCount)
 	for i := range codes {
