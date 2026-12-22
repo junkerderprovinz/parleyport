@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -913,6 +914,19 @@ func TestRevokeClosesWhatAdmitNoLongerLetsIn(t *testing.T) {
 	waitFor(t, "bravo's socket to be closed", b.closed.Load)
 	if s.Len() != 1 || other.closed.Load() {
 		t.Errorf("%d connections registered, want only the one on the key still served", s.Len())
+	}
+}
+
+// A connection can pass the check on connect and reach Join only after Revoke
+// has gone through the registry.
+func TestJoinTurnsAwayAKeyThatIsNoLongerServed(t *testing.T) {
+	s := New()
+	s.Admit = func(key string) bool { return key == "key-2" }
+	if err := s.Join("key-1", newFakeConn(), Announce{InstanceID: "alpha"}, true); !errors.Is(err, errNotServed) {
+		t.Errorf("join on a key that is not served: %v, want %v", err, errNotServed)
+	}
+	if s.Len() != 0 {
+		t.Errorf("%d connections registered, want none", s.Len())
 	}
 }
 

@@ -288,6 +288,12 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 		s.mu.Unlock()
 		return errJoinedTwice
 	}
+	// Under the lock Revoke scans the registry with, so a key given up since
+	// the caller looked is either turned away here or found by Revoke.
+	if !s.admits(key) {
+		s.mu.Unlock()
+		return errNotServed
+	}
 	group := s.keys[key]
 	var replaced *client
 	var stale []Conn
@@ -358,6 +364,7 @@ func (s *Server) Join(key string, c Conn, a Announce, proven bool) error {
 // The reasons Join turns a connection away, which the close frame carries.
 var (
 	errJoinedTwice = errors.New("this connection has already joined")
+	errNotServed   = errors.New("this relay does not serve that relay key")
 	errHungUp      = errors.New("the client hung up")
 	errGroupFull   = errors.New("too many instances are already connected with this relay key")
 	errIDTaken     = errors.New("another connection holds this id; only one that proves the key behind it takes its place")
@@ -707,7 +714,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.admits(hello.Key) {
 		log.Printf("relay: %s turned away: this relay does not serve its key", who(hello.Key, hello.Announce.InstanceID))
 		s.failHandshake(addr)
-		_ = c.Close(websocket.StatusPolicyViolation, "this relay does not serve that relay key")
+		_ = c.Close(websocket.StatusPolicyViolation, errNotServed.Error())
 		return
 	}
 	s.limiter.succeed(addr)
