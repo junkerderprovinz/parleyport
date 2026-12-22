@@ -1,0 +1,239 @@
+package sealeddb_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/junkerderprovinz/parleyport/kit/sealeddb"
+)
+
+const secretName = "/photos/surprise party.jpg"
+
+var key = bytes.Repeat([]byte{7}, sealeddb.KeySize)
+
+func open(t *testing.T, path string, key []byte) *sql.DB {
+	t.Helper()
+	db, err := sealeddb.Open(t.Context(), path, key, "journal_mode=WAL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func exec(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+func fill(t *testing.T, db *sql.DB) {
+	t.Helper()
+	exec(t, db, `CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)`)
+	exec(t, db, `CREATE INDEX files_name ON files (name)`)
+	for i := range 500 {
+		exec(t, db, `INSERT INTO files (name) VALUES (?)`, fmt.Sprint(secretName, i))
+	}
+	exec(t, db, `PRAGMA user_version = 4`)
+}
+
+func count(t *testing.T, db *sql.DB) (n int) {
+	t.Helper()
+	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM files WHERE name LIKE ?`, secretName+"%").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// leaks names the files in dir that hold a file name or SQLite's header in
+// the clear.
+func leaks(t *testing.T, dir string) (found []string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(secretName)) || bytes.HasPrefix(raw, []byte("SQLite format 3")) {
+			found = append(found, e.Name())
+		}
+	}
+	return found
+}
+
+func TestNothingInTheFolderReadsInTheClear(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history #1 100%.db")
+	db := open(t, path, key)
+	fill(t, db)
+	if got := leaks(t, filepath.Dir(path)); got != nil {
+		t.Errorf("readable while open: %v", got)
+	}
+	db.Close()
+	if got := leaks(t, filepath.Dir(path)); got != nil {
+		t.Errorf("readable once closed: %v", got)
+	}
+	if n := count(t, open(t, path, key)); n != 500 {
+		t.Errorf("%d rows after opening again, want 500", n)
+	}
+}
+
+func TestAnotherKeyIsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	db := open(t, path, key)
+	fill(t, db)
+	db.Close()
+	for name, wrong := range map[string][]byte{"another key": bytes.Repeat([]byte{8}, sealeddb.KeySize), "no key": nil} {
+		if _, err := sealeddb.Open(t.Context(), path, wrong); !errors.Is(err, sealeddb.ErrKey) {
+			t.Errorf("%s: %v, want ErrKey", name, err)
+		}
+	}
+	if n := count(t, open(t, path, key)); n != 500 {
+		t.Errorf("%d rows afterwards, want 500", n)
+	}
+}
+
+func TestAPlainDatabaseIsTakenOver(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	plain := open(t, path, nil)
+	fill(t, plain)
+	plain.Close()
+	if leaks(t, filepath.Dir(path)) == nil {
+		t.Fatal("without a key the database should be readable")
+	}
+
+	db := open(t, path, key)
+	if n := count(t, db); n != 500 {
+		t.Errorf("%d rows, want 500", n)
+	}
+	var version, next int
+	if err := db.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version); err != nil || version != 4 {
+		t.Errorf("user_version is %d (%v), want 4", version, err)
+	}
+	exec(t, db, `DELETE FROM files WHERE id = 500`)
+	if err := db.QueryRowContext(t.Context(), `INSERT INTO files (name) VALUES ('x') RETURNING id`).Scan(&next); err != nil || next != 501 {
+		t.Errorf("the next id is %d (%v), want 501", next, err)
+	}
+	db.Close()
+	if got := leaks(t, filepath.Dir(path)); got != nil {
+		t.Errorf("readable afterwards: %v", got)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Errorf("left behind: %v", entries)
+	}
+}
+
+func TestRowsStillInTheLogAreTakenOver(t *testing.T) {
+	dir := t.TempDir()
+	from := open(t, filepath.Join(dir, "a.db"), nil)
+	fill(t, from)
+	// A copy taken while the app runs is what a crash leaves behind.
+	path := filepath.Join(t.TempDir(), "a.db")
+	for _, suffix := range []string{"", "-wal"} {
+		raw, err := os.ReadFile(filepath.Join(dir, "a.db") + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+suffix, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(t, open(t, path, key)); n != 500 {
+		t.Errorf("%d rows, want 500", n)
+	}
+}
+
+func TestADatabaseInUseIsNotTakenOver(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	old := open(t, path, nil)
+	fill(t, old)
+	ctx, cancel := context.WithTimeout(t.Context(), sealeddb.BusyForTests)
+	defer cancel()
+	if _, err := sealeddb.Open(ctx, path, key); err == nil {
+		t.Fatal("a database another program has open was replaced under it")
+	}
+	exec(t, old, `INSERT INTO files (name) VALUES (?)`, secretName)
+	old.Close()
+	if n := count(t, open(t, path, key)); n != 501 {
+		t.Errorf("%d rows, want 501", n)
+	}
+}
+
+func TestSeveralStartsTakeItOverOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	plain := open(t, path, nil)
+	fill(t, plain)
+	plain.Close()
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			db, err := sealeddb.Open(t.Context(), path, key, "journal_mode=WAL")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer db.Close()
+			if _, err := db.ExecContext(t.Context(), `INSERT INTO files (name) VALUES (?)`, secretName); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := count(t, open(t, path, key)); n != 506 {
+		t.Errorf("%d rows, want 506", n)
+	}
+}
+
+func TestADamagedDatabaseStaysAsItIs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	plain := open(t, path, nil)
+	fill(t, plain)
+	exec(t, plain, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	plain.Close()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 4096; i < 3*4096; i++ {
+		raw[i] = 0xff
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sealeddb.Open(t.Context(), path, key); err == nil {
+		t.Fatal("a damaged database was taken over")
+	}
+	// The first 100 bytes are SQLite's header, which leaving WAL mode writes.
+	if after, _ := os.ReadFile(path); len(after) < 100 || !bytes.Equal(after[100:], raw[100:]) {
+		t.Error("the damaged file changed")
+	}
+}
+
+func TestACopyGoesOutWithOrWithoutAKey(t *testing.T) {
+	dir := t.TempDir()
+	db := open(t, filepath.Join(dir, "a.db"), key)
+	fill(t, db)
+	for name, k := range map[string][]byte{"plain.db": nil, "sealed.db": bytes.Repeat([]byte{9}, sealeddb.KeySize)} {
+		dest := filepath.Join(t.TempDir(), name)
+		if err := sealeddb.Copy(t.Context(), db, dest, k); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := leaks(t, filepath.Dir(dest)); (got == nil) != (k != nil) {
+			t.Errorf("%s: readable files are %v", name, got)
+		}
+		if n := count(t, open(t, dest, k)); n != 500 {
+			t.Errorf("%s: %d rows, want 500", name, n)
+		}
+	}
+}

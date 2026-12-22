@@ -1,0 +1,271 @@
+// Package sealeddb opens SQLite databases that are encrypted with an app's
+// key, so a copy of its folder gives away no file names and no history.
+//
+// A database that lies in the clear is encrypted the first time it is opened
+// with a key. The encryption hides what is in a database and does not notice
+// when somebody changes the file.
+package sealeddb
+
+import (
+	"bytes"
+	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/driver"
+	_ "github.com/ncruces/go-sqlite3/vfs/adiantum" // the encrypting file layer
+)
+
+// KeySize is the length of an app's key in bytes.
+const KeySize = 32
+
+// keyLabel keeps the databases' key apart from everything else an app derives
+// from its own.
+const keyLabel = "parleyport sealeddb v1"
+
+const busyTimeout = 10 * time.Second
+
+// ErrKey is returned for a database that was encrypted with another key, or
+// that is no SQLite database at all, which nothing can tell apart.
+var ErrKey = errors.New("sealeddb: the key does not open the database")
+
+// Open opens the database at path, making it where there is none, and applies
+// pragmas such as "journal_mode=WAL" to every connection. Without a key the
+// database stays in the clear.
+func Open(ctx context.Context, path string, key []byte, pragmas ...string) (*sql.DB, error) {
+	hexKey, err := deriveKey(key)
+	if err != nil {
+		return nil, err
+	}
+	if hexKey != "" {
+		if err := encrypt(ctx, path, hexKey); err != nil {
+			return nil, fmt.Errorf("sealeddb: encrypt %s: %w", path, err)
+		}
+	}
+	db, err := open(path, hexKey, pragmas...)
+	if err != nil {
+		return nil, fmt.Errorf("sealeddb: open %s: %w", path, err)
+	}
+	if _, err := db.ExecContext(ctx, `SELECT count(*) FROM sqlite_schema`); err != nil {
+		_ = db.Close()
+		if errors.Is(err, sqlite3.NOTADB) {
+			return nil, fmt.Errorf("%w: %s", ErrKey, path)
+		}
+		return nil, fmt.Errorf("sealeddb: open %s: %w", path, err)
+	}
+	return db, nil
+}
+
+// Copy writes a consistent copy of db to dest, which must not exist yet,
+// encrypted with key or in the clear without one.
+func Copy(ctx context.Context, db *sql.DB, dest string, key []byte) error {
+	hexKey, err := deriveKey(key)
+	if err != nil {
+		return err
+	}
+	if err := vacuumInto(ctx, db, dest, hexKey); err != nil {
+		return fmt.Errorf("sealeddb: copy to %s: %w", dest, err)
+	}
+	return nil
+}
+
+func deriveKey(key []byte) (string, error) {
+	switch len(key) {
+	case 0:
+		return "", nil
+	case KeySize:
+		derived, err := hkdf.Key(sha256.New, key, nil, keyLabel, KeySize)
+		return hex.EncodeToString(derived), err
+	}
+	return "", fmt.Errorf("sealeddb: the key has %d bytes, not %d", len(key), KeySize)
+}
+
+func open(path, hexKey string, pragmas ...string) (*sql.DB, error) {
+	return driver.Open(uri(path, layer(hexKey)), func(c *sqlite3.Conn) error {
+		// The key has to be there before anything reads the file.
+		if hexKey != "" {
+			if err := c.Exec(`PRAGMA hexkey='` + hexKey + `'`); err != nil {
+				return err
+			}
+		}
+		if err := c.BusyTimeout(busyTimeout); err != nil {
+			return err
+		}
+		for _, p := range pragmas {
+			if err := c.Exec(`PRAGMA ` + p); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// layer is SQLite's name for what reads and writes the file.
+func layer(hexKey string) url.Values {
+	if hexKey == "" {
+		return url.Values{"vfs": {"os"}}
+	}
+	return url.Values{"vfs": {"adiantum"}}
+}
+
+func uri(path string, query url.Values) string {
+	path = filepath.ToSlash(path)
+	if strings.HasPrefix(path, "//") {
+		// SQLite takes what follows two slashes for a host.
+		path = "//" + path
+	}
+	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + query.Encode()
+}
+
+func vacuumInto(ctx context.Context, db *sql.DB, dest, hexKey string) error {
+	query := layer(hexKey)
+	if hexKey != "" {
+		query.Set("hexkey", hexKey)
+	}
+	_, err := db.ExecContext(ctx, `VACUUM INTO ?`, uri(dest, query))
+	return err
+}
+
+// encrypt replaces a database in the clear by an encrypted copy. The plain one
+// goes only after the copy has been read back in full.
+func encrypt(ctx context.Context, path, hexKey string) error {
+	if plain, err := inTheClear(path); err != nil || !plain {
+		return err
+	}
+	unlock, err := lock(ctx, path+".encrypting")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// Another start may have done it while this one waited.
+	if plain, err := inTheClear(path); err != nil || !plain {
+		return err
+	}
+
+	next := path + ".encrypted"
+	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := encryptInto(ctx, path, next, hexKey); err != nil {
+		_ = os.Remove(next)
+		return err
+	}
+	return os.Rename(next, path)
+}
+
+func encryptInto(ctx context.Context, path, next, hexKey string) error {
+	// The exclusive lock fails while another program has the database open,
+	// which would go on writing to the file that is about to go. Leaving WAL
+	// mode folds the log into the file.
+	from, err := open(path, "", "locking_mode=EXCLUSIVE", "journal_mode=DELETE")
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	from.SetMaxOpenConns(1)
+	for _, q := range []string{`BEGIN EXCLUSIVE`, `COMMIT`} {
+		if _, err := from.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	if err := vacuumInto(ctx, from, next, hexKey); err != nil {
+		return err
+	}
+	to, err := open(next, hexKey)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	if err := same(ctx, from, to); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(next, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// same reports what the copy to lacks of from.
+func same(ctx context.Context, from, to *sql.DB) error {
+	var check string
+	if err := to.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&check); err != nil {
+		return err
+	}
+	if check != "ok" {
+		return fmt.Errorf("the encrypted copy is damaged: %s", check)
+	}
+	want, err := rowCounts(ctx, from)
+	if err != nil {
+		return err
+	}
+	got, err := rowCounts(ctx, to)
+	if err != nil {
+		return err
+	}
+	if want != got {
+		return fmt.Errorf("the encrypted copy holds %s, not %s", got, want)
+	}
+	return nil
+}
+
+func rowCounts(ctx context.Context, db *sql.DB) (string, error) {
+	var query sql.NullString
+	err := db.QueryRowContext(ctx, `SELECT group_concat('SELECT ' || quote(name) || ' AS name, count(*) AS n FROM "' || replace(name, '"', '""') || '"', ' UNION ALL ') FROM sqlite_schema WHERE type = 'table'`).Scan(&query)
+	if err != nil || !query.Valid {
+		return "", err
+	}
+	var counts sql.NullString
+	err = db.QueryRowContext(ctx, `SELECT group_concat(name || ' ' || n, ', ') FROM (SELECT * FROM (`+query.String+`) ORDER BY name)`).Scan(&counts)
+	return counts.String, err
+}
+
+// lock holds path against every other start until unlock is called. SQLite's
+// own file lock does, on every system the apps run on.
+func lock(ctx context.Context, path string) (unlock func(), err error) {
+	db, err := open(path, "")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return func() {
+		_ = db.Close()
+		_ = os.Remove(path)
+	}, nil
+}
+
+func inTheClear(path string) (bool, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	head := make([]byte, 16)
+	if _, err := io.ReadFull(f, head); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, nil
+		}
+		return false, err
+	}
+	return bytes.Equal(head, []byte("SQLite format 3\x00")), nil
+}
