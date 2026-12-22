@@ -21,6 +21,16 @@ func open(t *testing.T, path string, machine func() []string) *Box {
 	return b
 }
 
+// withPassword is a box on server-one that opens elsewhere as well.
+func withPassword(t *testing.T, path string, machine func() []string) *Box {
+	t.Helper()
+	b := open(t, path, machine)
+	if err := b.SetPassword("", "open sesame"); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func keyOf(t *testing.T, b *Box) []byte {
 	t.Helper()
 	key, err := b.Key()
@@ -32,7 +42,7 @@ func keyOf(t *testing.T, b *Box) []byte {
 
 func TestTheSameMachineOpensTheKeyByItself(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key.json")
-	key := keyOf(t, open(t, path, on("server-one")))
+	key := keyOf(t, withPassword(t, path, on("server-one")))
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -44,14 +54,14 @@ func TestTheSameMachineOpensTheKeyByItself(t *testing.T) {
 	if !bytes.Equal(keyOf(t, b), key) {
 		t.Error("the next start has another key")
 	}
-	if s := b.State(); s.Locked || s.Readable {
+	if s := b.State(); s.Locked || s.Readable || !s.Recoverable {
 		t.Errorf("state = %+v", s)
 	}
 }
 
 func TestOneOfTheMachinesDisksIsEnough(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key.json")
-	key := keyOf(t, open(t, path, on("disk-a", "disk-b", "disk-c")))
+	key := keyOf(t, withPassword(t, path, on("disk-a", "disk-b", "disk-c")))
 	if !bytes.Equal(keyOf(t, open(t, path, on("disk-x", "disk-c"))), key) {
 		t.Error("the key is lost with two of three disks")
 	}
@@ -91,6 +101,9 @@ func TestAnotherMachineOpensTheKeyWithAPassword(t *testing.T) {
 func TestOnlyTheLatestPasswordOpensTheKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key.json")
 	b := open(t, path, on("server-one"))
+	if err := b.SetPassword("anna", "mine"); err != nil {
+		t.Fatal(err)
+	}
 	for _, password := range []string{"first", "second"} {
 		if err := b.SetPassword("", password); err != nil {
 			t.Fatal(err)
@@ -150,9 +163,46 @@ func TestARecoveryCodeOpensTheKeyOnce(t *testing.T) {
 	}
 }
 
+func TestTheKeyStaysReadableWhileNothingElseOpensIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	b := open(t, path, on("server-one"))
+	key := keyOf(t, b)
+	if s := b.State(); !s.Readable || s.Recoverable {
+		t.Errorf("state without a password = %+v", s)
+	}
+	if !bytes.Equal(keyOf(t, open(t, path, on("server-two"))), key) {
+		t.Error("a folder without a password is lost on another machine")
+	}
+	if err := b.SetPassword("", "open sesame"); err != nil {
+		t.Fatal(err)
+	}
+	if s := b.State(); s.Readable || !s.Recoverable {
+		t.Errorf("state with a password = %+v", s)
+	}
+	if err := b.RemovePassword(""); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(keyOf(t, open(t, path, on("server-two"))), key) {
+		t.Error("without its last password the folder is lost on another machine")
+	}
+}
+
+func TestASecretTheAppKeepsElsewhereCanBeTheOnlyWayIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	for _, id := range []string{"key store", "another key store"} {
+		b, err := Open(Options{Path: path, Machine: on(id), Sole: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := b.State(); s.Readable || s.Recoverable || s.Locked != (id != "key store") {
+			t.Errorf("%s: state = %+v", id, s)
+		}
+	}
+}
+
 func TestAMachineWithoutAnIdentifierKeepsTheKeyReadable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key.json")
-	b := open(t, path, on())
+	b := withPassword(t, path, on())
 	key := keyOf(t, b)
 	if !b.State().Readable {
 		t.Error("the state hides that the key is readable")

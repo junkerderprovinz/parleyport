@@ -2,8 +2,8 @@
 // key, so a copy of its folder gives away no file names and no history.
 //
 // A database that lies in the clear is encrypted the first time it is opened
-// with a key. The encryption hides what is in a database and does not notice
-// when somebody changes the file.
+// with a key, and Options.Clear takes it back. The encryption hides what is in
+// a database and does not notice when somebody changes the file.
 package sealeddb
 
 import (
@@ -41,20 +41,32 @@ const busyTimeout = 10 * time.Second
 // that is no SQLite database at all, which nothing can tell apart.
 var ErrKey = errors.New("sealeddb: the key does not open the database")
 
-// Open opens the database at path, making it where there is none, and applies
-// pragmas such as "journal_mode=WAL" to every connection. Without a key the
-// database stays in the clear.
-func Open(ctx context.Context, path string, key []byte, pragmas ...string) (*sql.DB, error) {
-	hexKey, err := deriveKey(key)
+// Options says how Open opens a database.
+type Options struct {
+	// Key is the app's key. Without one the database is in the clear.
+	Key []byte
+	// Clear keeps the database in the clear and decrypts one that is not.
+	Clear bool
+	// Pragmas apply to every connection, such as "journal_mode=WAL".
+	Pragmas []string
+}
+
+// Open opens the database at path, making it where there is none and
+// converting it where o asks for the other form.
+func Open(ctx context.Context, path string, o Options) (*sql.DB, error) {
+	hexKey, err := deriveKey(o.Key)
 	if err != nil {
 		return nil, err
 	}
 	if hexKey != "" {
-		if err := encrypt(ctx, path, hexKey); err != nil {
-			return nil, fmt.Errorf("sealeddb: encrypt %s: %w", path, err)
+		if err := convert(ctx, path, hexKey, o.Clear); err != nil {
+			return nil, fmt.Errorf("sealeddb: convert %s: %w", path, err)
 		}
 	}
-	db, err := open(path, hexKey, pragmas...)
+	if o.Clear {
+		hexKey = ""
+	}
+	db, err := open(path, hexKey, o.Pragmas...)
 	if err != nil {
 		return nil, fmt.Errorf("sealeddb: open %s: %w", path, err)
 	}
@@ -138,38 +150,48 @@ func vacuumInto(ctx context.Context, db *sql.DB, dest, hexKey string) error {
 	return err
 }
 
-// encrypt replaces a database in the clear by an encrypted copy. The plain one
-// goes only after the copy has been read back in full.
-func encrypt(ctx context.Context, path, hexKey string) error {
-	if plain, err := inTheClear(path); err != nil || !plain {
+// convert replaces the database by a copy that is in the clear or encrypted
+// with hexKey. The one it replaces goes only after the copy has been read back
+// in full.
+func convert(ctx context.Context, path, hexKey string, clear bool) error {
+	done, err := isAs(path, clear)
+	if err != nil || done {
 		return err
 	}
-	unlock, err := lock(ctx, path+".encrypting")
+	unlock, err := lock(ctx, path+".converting")
 	if err != nil {
 		return err
 	}
 	defer unlock()
 	// Another start may have done it while this one waited.
-	if plain, err := inTheClear(path); err != nil || !plain {
+	done, err = isAs(path, clear)
+	if err != nil || done {
 		return err
 	}
 
-	next := path + ".encrypted"
+	next := path + ".converted"
 	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := encryptInto(ctx, path, next, hexKey); err != nil {
+	from, to := "", hexKey
+	if clear {
+		from, to = hexKey, ""
+	}
+	if err := convertInto(ctx, path, from, next, to); err != nil {
 		_ = os.Remove(next)
+		if errors.Is(err, sqlite3.NOTADB) {
+			return ErrKey
+		}
 		return err
 	}
 	return os.Rename(next, path)
 }
 
-func encryptInto(ctx context.Context, path, next, hexKey string) error {
+func convertInto(ctx context.Context, path, pathKey, next, nextKey string) error {
 	// The exclusive lock fails while another program has the database open,
 	// which would go on writing to the file that is about to go. Leaving WAL
 	// mode folds the log into the file.
-	from, err := open(path, "", "locking_mode=EXCLUSIVE", "journal_mode=DELETE")
+	from, err := open(path, pathKey, "locking_mode=EXCLUSIVE", "journal_mode=DELETE")
 	if err != nil {
 		return err
 	}
@@ -180,10 +202,10 @@ func encryptInto(ctx context.Context, path, next, hexKey string) error {
 			return err
 		}
 	}
-	if err := vacuumInto(ctx, from, next, hexKey); err != nil {
+	if err := vacuumInto(ctx, from, next, nextKey); err != nil {
 		return err
 	}
-	to, err := open(next, hexKey)
+	to, err := open(next, nextKey)
 	if err != nil {
 		return err
 	}
@@ -206,7 +228,7 @@ func same(ctx context.Context, from, to *sql.DB) error {
 		return err
 	}
 	if check != "ok" {
-		return fmt.Errorf("the encrypted copy is damaged: %s", check)
+		return fmt.Errorf("the copy is damaged: %s", check)
 	}
 	want, err := rowCounts(ctx, from)
 	if err != nil {
@@ -217,7 +239,7 @@ func same(ctx context.Context, from, to *sql.DB) error {
 		return err
 	}
 	if want != got {
-		return fmt.Errorf("the encrypted copy holds %s, not %s", got, want)
+		return fmt.Errorf("the copy holds %s, not %s", got, want)
 	}
 	return nil
 }
@@ -251,10 +273,12 @@ func lock(ctx context.Context, path string) (unlock func(), err error) {
 	}, nil
 }
 
-func inTheClear(path string) (bool, error) {
+// isAs reports whether the database at path is in the clear or encrypted as
+// asked. A missing or empty one counts as both.
+func isAs(path string, clear bool) (bool, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return true, nil
 	}
 	if err != nil {
 		return false, err
@@ -263,9 +287,9 @@ func inTheClear(path string) (bool, error) {
 	head := make([]byte, 16)
 	if _, err := io.ReadFull(f, head); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return false, nil
+			return true, nil
 		}
 		return false, err
 	}
-	return bytes.Equal(head, []byte("SQLite format 3\x00")), nil
+	return bytes.Equal(head, []byte("SQLite format 3\x00")) == clear, nil
 }

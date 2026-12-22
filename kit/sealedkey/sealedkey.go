@@ -4,8 +4,9 @@
 // The same machine opens the file by itself, so the app starts its scheduled
 // work after a restart without anyone signing in. Moved to another machine,
 // the file opens with a password of the app or with a recovery code, and is
-// sealed to the new machine from then on. Where the machine has nothing to
-// seal to, the key stays readable in the file and State says so.
+// sealed to the new machine from then on. Until there is either, or where the
+// machine has nothing to seal to, the key stays readable in the file and State
+// says so.
 package sealedkey
 
 import (
@@ -47,6 +48,10 @@ type Options struct {
 	// the folder, any one of which opens the key. Nil is MachineIDs. An app
 	// with a system key store returns a secret it keeps there.
 	Machine func() []string
+	// Sole lets Machine be the only way in, for a secret in a system key store.
+	// Otherwise the key stays readable until there is a password or a recovery
+	// code, since a new mainboard would lose it.
+	Sole bool
 	// Adopt is the key of an install that has had one so far, taken over while
 	// there is no file. Empty draws a new key.
 	Adopt []byte
@@ -56,6 +61,7 @@ type Options struct {
 type Box struct {
 	path    string
 	machine []string
+	sole    bool
 
 	mu   sync.Mutex
 	key  []byte
@@ -67,16 +73,18 @@ type State struct {
 	// Locked is set until Unlock succeeds on a machine that cannot open the
 	// key by itself.
 	Locked bool
-	// Readable is set while the key lies unsealed in the file, since the
-	// machine has nothing to seal it to.
+	// Readable is set while the key lies unsealed in the file.
 	Readable bool
+	// Recoverable is set while a password or a recovery code opens the key on
+	// another machine. An app seals what nobody can do without only then.
+	Recoverable bool
 	// Codes is how many recovery codes are left.
 	Codes int
 }
 
 type file struct {
 	Version int `json:"version"`
-	// Key is the key itself, while there is no machine to seal it to.
+	// Key is the key itself while it is not sealed.
 	Key       []byte          `json:"key,omitempty"`
 	Machine   *seal           `json:"machine,omitempty"`
 	Passwords map[string]seal `json:"passwords,omitempty"`
@@ -91,7 +99,7 @@ func Open(o Options) (*Box, error) {
 	if o.Machine == nil {
 		o.Machine = MachineIDs
 	}
-	b := &Box{path: o.Path, machine: o.Machine()}
+	b := &Box{path: o.Path, machine: o.Machine(), sole: o.Sole}
 	raw, err := os.ReadFile(o.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -110,7 +118,7 @@ func Open(o Options) (*Box, error) {
 			return nil, fmt.Errorf("sealedkey: %s holds a key of %d bytes", o.Path, len(b.file.Key))
 		}
 		b.key = b.file.Key
-		if len(b.machine) == 0 {
+		if !b.seals(b.file) {
 			return b, nil
 		}
 		return b, b.change(func(*file) error { return nil })
@@ -151,11 +159,21 @@ func (b *Box) Key() ([]byte, error) {
 func (b *Box) State() State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := State{Locked: b.key == nil, Readable: b.file.Key != nil}
-	if b.file.Codes != nil {
-		s.Codes = len(b.file.Codes.Boxes)
+	return State{Locked: b.key == nil, Readable: b.file.Key != nil, Recoverable: b.file.recoverable(), Codes: b.file.codes()}
+}
+
+func (f file) codes() int {
+	if f.Codes == nil {
+		return 0
 	}
-	return s
+	return len(f.Codes.Boxes)
+}
+
+func (f file) recoverable() bool { return len(f.Passwords) > 0 || f.codes() > 0 }
+
+// seals reports whether the key of f is sealed to the machine.
+func (b *Box) seals(f file) bool {
+	return len(b.machine) > 0 && (b.sole || f.recoverable())
 }
 
 // Unlock opens the key with a password or a recovery code and seals it to this
@@ -266,15 +284,15 @@ func (b *Box) NewCodes() ([]string, error) {
 	return codes, nil
 }
 
-// change writes the file with edit applied, sealed to this machine, and takes
-// it over once it is in place.
+// change writes the file with edit applied and takes it over once it is in
+// place.
 func (b *Box) change(edit func(*file) error) error {
 	next := b.file
 	if err := edit(&next); err != nil {
 		return err
 	}
 	next.Key, next.Machine = nil, nil
-	if len(b.machine) == 0 {
+	if !b.seals(next) {
 		next.Key = b.key
 	} else {
 		s, err := newSeal(b.key, "machine", b.machine...)

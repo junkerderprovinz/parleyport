@@ -16,11 +16,14 @@ import (
 
 const secretName = "/photos/surprise party.jpg"
 
-var key = bytes.Repeat([]byte{7}, sealeddb.KeySize)
+var (
+	key = bytes.Repeat([]byte{7}, sealeddb.KeySize)
+	wal = []string{"journal_mode=WAL"}
+)
 
 func open(t *testing.T, path string, key []byte) *sql.DB {
 	t.Helper()
-	db, err := sealeddb.Open(t.Context(), path, key, "journal_mode=WAL")
+	db, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key, Pragmas: wal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +98,7 @@ func TestAnotherKeyIsRefused(t *testing.T) {
 	fill(t, db)
 	db.Close()
 	for name, wrong := range map[string][]byte{"another key": bytes.Repeat([]byte{8}, sealeddb.KeySize), "no key": nil} {
-		if _, err := sealeddb.Open(t.Context(), path, wrong); !errors.Is(err, sealeddb.ErrKey) {
+		if _, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: wrong}); !errors.Is(err, sealeddb.ErrKey) {
 			t.Errorf("%s: %v, want ErrKey", name, err)
 		}
 	}
@@ -134,6 +137,26 @@ func TestAPlainDatabaseIsTakenOver(t *testing.T) {
 	}
 }
 
+func TestAnEncryptedDatabaseGoesBackToTheClear(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	plain := open(t, path, nil)
+	fill(t, plain)
+	plain.Close()
+	for _, clear := range []bool{false, true, true, false} {
+		db, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key, Clear: clear})
+		if err != nil {
+			t.Fatalf("clear %v: %v", clear, err)
+		}
+		if n := count(t, db); n != 500 {
+			t.Errorf("clear %v: %d rows, want 500", clear, n)
+		}
+		db.Close()
+		if got := leaks(t, filepath.Dir(path)); (got != nil) != clear {
+			t.Errorf("clear %v: readable files are %v", clear, got)
+		}
+	}
+}
+
 func TestRowsStillInTheLogAreTakenOver(t *testing.T) {
 	dir := t.TempDir()
 	from := open(t, filepath.Join(dir, "a.db"), nil)
@@ -160,7 +183,7 @@ func TestADatabaseInUseIsNotTakenOver(t *testing.T) {
 	fill(t, old)
 	ctx, cancel := context.WithTimeout(t.Context(), sealeddb.BusyForTests)
 	defer cancel()
-	if _, err := sealeddb.Open(ctx, path, key); err == nil {
+	if _, err := sealeddb.Open(ctx, path, sealeddb.Options{Key: key}); err == nil {
 		t.Fatal("a database another program has open was replaced under it")
 	}
 	exec(t, old, `INSERT INTO files (name) VALUES (?)`, secretName)
@@ -178,7 +201,7 @@ func TestSeveralStartsTakeItOverOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
-			db, err := sealeddb.Open(t.Context(), path, key, "journal_mode=WAL")
+			db, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key, Pragmas: wal})
 			if err != nil {
 				t.Error(err)
 				return
@@ -211,7 +234,7 @@ func TestADamagedDatabaseStaysAsItIs(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sealeddb.Open(t.Context(), path, key); err == nil {
+	if _, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key}); err == nil {
 		t.Fatal("a damaged database was taken over")
 	}
 	// The first 100 bytes are SQLite's header, which leaving WAL mode writes.
