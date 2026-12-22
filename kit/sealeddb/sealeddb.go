@@ -39,6 +39,9 @@ const keyLabel = "parleyport sealeddb v1"
 
 const busyTimeout = 10 * time.Second
 
+// takeoverTimeout is how long Open waits for a database it has to convert.
+const takeoverTimeout = time.Second
+
 // ErrKey is returned for a database that was encrypted with another key, or
 // that is no SQLite database at all, which nothing can tell apart.
 var ErrKey = errors.New("sealeddb: the key does not open the database")
@@ -60,18 +63,35 @@ type DB struct {
 }
 
 // Open opens the database at path, making it where there is none and
-// converting it where o asks for the other form.
+// converting it where o asks for the other form. One that is open elsewhere
+// keeps its form until the next Open or Reseal.
 func Open(ctx context.Context, path string, o Options) (*DB, error) {
 	hexKey, err := deriveKey(o.Key)
 	if err != nil {
 		return nil, err
 	}
+	conns := &connector{path: path, hexKey: hexKey, clear: o.Clear, pragmas: o.Pragmas}
 	if hexKey != "" {
-		if err := convert(ctx, path, hexKey, o.Clear); err != nil {
-			return nil, fmt.Errorf("sealeddb: convert %s: %w", path, err)
+		done, err := isAs(path, o.Clear)
+		if err != nil {
+			return nil, fmt.Errorf("sealeddb: open %s: %w", path, err)
+		}
+		if !done {
+			// Held until the first connection is up, so no other start
+			// replaces the file under a database that stays in its form.
+			unlock, err := lock(ctx, path+".converting")
+			if err != nil {
+				return nil, fmt.Errorf("sealeddb: convert %s: %w", path, err)
+			}
+			defer unlock()
+			err = convert(ctx, path, hexKey, o.Clear, takeoverTimeout)
+			if errors.Is(err, sqlite3.BUSY) {
+				conns.clear = !o.Clear
+			} else if err != nil {
+				return nil, fmt.Errorf("sealeddb: convert %s: %w", path, err)
+			}
 		}
 	}
-	conns := &connector{path: path, hexKey: hexKey, clear: o.Clear, pragmas: o.Pragmas}
 	db := &DB{DB: sql.OpenDB(conns), conns: conns}
 	if _, err := db.ExecContext(ctx, `SELECT count(*) FROM sqlite_schema`); err != nil {
 		_ = db.Close()
@@ -99,7 +119,12 @@ func (d *DB) Reseal(ctx context.Context, clear bool) error {
 	}
 	d.SetMaxIdleConns(0)
 	defer d.SetMaxIdleConns(idleConns)
-	if err := convert(ctx, c.path, c.hexKey, clear); err != nil {
+	unlock, err := lock(ctx, c.path+".converting")
+	if err != nil {
+		return fmt.Errorf("sealeddb: convert %s: %w", c.path, err)
+	}
+	defer unlock()
+	if err := convert(ctx, c.path, c.hexKey, clear, busyTimeout); err != nil {
 		return fmt.Errorf("sealeddb: convert %s: %w", c.path, err)
 	}
 	c.clear = clear
@@ -216,23 +241,14 @@ func vacuumInto(ctx context.Context, db *sql.DB, dest, hexKey string) error {
 
 // convert replaces the database by a copy that is in the clear or encrypted
 // with hexKey. The one it replaces goes only after the copy has been read back
-// in full.
-func convert(ctx context.Context, path, hexKey string, clear bool) error {
+// in full. It waits up to wait for others that use the database, and the
+// caller holds the lock.
+func convert(ctx context.Context, path, hexKey string, clear bool, wait time.Duration) error {
+	// Another start may have done it while this one waited.
 	done, err := isAs(path, clear)
 	if err != nil || done {
 		return err
 	}
-	unlock, err := lock(ctx, path+".converting")
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	// Another start may have done it while this one waited.
-	done, err = isAs(path, clear)
-	if err != nil || done {
-		return err
-	}
-
 	next := path + ".converted"
 	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -241,7 +257,7 @@ func convert(ctx context.Context, path, hexKey string, clear bool) error {
 	if clear {
 		from, to = hexKey, ""
 	}
-	if err := convertInto(ctx, path, from, next, to); err != nil {
+	if err := convertInto(ctx, path, from, next, to, wait); err != nil {
 		_ = os.Remove(next)
 		if errors.Is(err, sqlite3.NOTADB) {
 			return ErrKey
@@ -251,11 +267,11 @@ func convert(ctx context.Context, path, hexKey string, clear bool) error {
 	return os.Rename(next, path)
 }
 
-func convertInto(ctx context.Context, path, pathKey, next, nextKey string) error {
+func convertInto(ctx context.Context, path, pathKey, next, nextKey string, wait time.Duration) error {
 	// The exclusive lock fails while another program has the database open,
 	// which would go on writing to the file that is about to go. Leaving WAL
 	// mode folds the log into the file.
-	from, err := open(path, pathKey, "locking_mode=EXCLUSIVE", "journal_mode=DELETE")
+	from, err := open(path, pathKey, fmt.Sprintf("busy_timeout=%d", wait.Milliseconds()), "locking_mode=EXCLUSIVE", "journal_mode=DELETE")
 	if err != nil {
 		return err
 	}

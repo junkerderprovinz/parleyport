@@ -245,19 +245,23 @@ func TestRowsStillInTheLogAreTakenOver(t *testing.T) {
 	}
 }
 
-func TestADatabaseInUseIsNotTakenOver(t *testing.T) {
+func TestADatabaseInUseChangesItsFormLater(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	old := open(t, path, nil)
 	fill(t, old)
-	ctx, cancel := context.WithTimeout(t.Context(), sealeddb.BusyForTests)
-	defer cancel()
-	if _, err := sealeddb.Open(ctx, path, sealeddb.Options{Key: key}); err == nil {
-		t.Fatal("a database another program has open was replaced under it")
-	}
+	second := open(t, path, key)
+	exec(t, second, `INSERT INTO files (name) VALUES (?)`, secretName)
 	exec(t, old, `INSERT INTO files (name) VALUES (?)`, secretName)
 	old.Close()
-	if n := count(t, open(t, path, key)); n != 501 {
-		t.Errorf("%d rows, want 501", n)
+	if err := second.Reseal(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, second); n != 502 {
+		t.Errorf("%d rows, want 502", n)
+	}
+	second.Close()
+	if found := leaks(t, filepath.Dir(path)); found != nil {
+		t.Errorf("readable files are left: %v", found)
 	}
 }
 
