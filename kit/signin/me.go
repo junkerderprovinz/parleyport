@@ -121,6 +121,7 @@ func (a *Auth) putPassword(w http.ResponseWriter, r *http.Request, f *found) {
 		return
 	}
 	a.runEndings(ctx)
+	a.heardPassword(ctx, acc.ID, in.Next)
 	a.note(ctx, r, Entry{Account: acc.ID, Name: acc.Name, Result: "passwordChanged"})
 	ok(w, a.hint(in.Next, map[string]any{}))
 }
@@ -192,11 +193,22 @@ func (a *Auth) firstPassword(w http.ResponseWriter, r *http.Request, f *found, n
 		a.internal(w, err)
 		return
 	}
+	// A first password closes the app, whatever the switch said under an
+	// earlier one.
+	s, err := a.settings(ctx)
+	if err != nil {
+		a.mu.Unlock()
+		a.internal(w, err)
+		return
+	}
+	s.NoSignIn = false
+	docs = append(docs, a.doc(kindMeta, settingsID, s))
 	docs = append(docs, a.endingsOf(acc, EndFirstPassword)...)
 	docs = append(docs, a.doc(kindAccount, acc.ID, acc))
 	docs = append(docs, a.newSession(w, r, f, sessionOf(acc, ViaPassword, ""))...)
 	err = a.cfg.Store.Apply(ctx, docs...)
 	if err == nil {
+		a.noSignIn.Store(false)
 		err = a.refreshOpen(ctx)
 	}
 	a.mu.Unlock()
@@ -205,6 +217,7 @@ func (a *Auth) firstPassword(w http.ResponseWriter, r *http.Request, f *found, n
 		return
 	}
 	a.runEndings(ctx)
+	a.heardPassword(ctx, acc.ID, pw)
 	a.note(ctx, r, Entry{Account: acc.ID, Name: acc.Name, Via: ViaPassword, Result: "firstPassword"})
 	ok(w, a.hint(pw, map[string]any{"visitor": a.visitorOf(acc, ViaPassword, "")}))
 }

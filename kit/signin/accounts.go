@@ -233,6 +233,7 @@ func (a *Auth) createAccount(r *http.Request, name, pw, role string) (*account, 
 	if err != nil {
 		return nil, err
 	}
+	a.heardPassword(ctx, acc.ID, pw)
 	a.note(ctx, r, Entry{Account: acc.ID, Name: acc.Name, Via: ViaPassword, Result: "newAccount"})
 	return acc, nil
 }

@@ -122,6 +122,7 @@ func (a *Auth) postReset(w http.ResponseWriter, r *http.Request, f *found) {
 		return
 	}
 	a.runEndings(ctx)
+	a.heardPassword(ctx, acc.ID, in.Password)
 	a.note(ctx, r, Entry{Account: acc.ID, Name: acc.Name, Via: ViaPassword, Result: "reset"})
 	ok(w, a.hint(in.Password, map[string]any{"removed": removed, "visitor": a.visitorOf(acc, ViaPassword, "")}))
 }

@@ -3,6 +3,7 @@ package signin_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 
@@ -94,5 +95,32 @@ func TestEndingsWaitUntilTheAppTakesThem(t *testing.T) {
 	a.open()
 	if len(got) != 1 || got[0] != "firstPassword" {
 		t.Fatalf("after a restart the hook got %v", got)
+	}
+}
+
+func TestTheAppHearsEveryPasswordThatCounts(t *testing.T) {
+	var mu sync.Mutex
+	var heard []string
+	log := &logBuffer{}
+	a := newApp(t, manyAccounts, withLog(log), func(c *signin.Config) {
+		c.Hooks.Password = func(_ context.Context, account, password string) {
+			mu.Lock()
+			heard = append(heard, account+" "+password)
+			mu.Unlock()
+		}
+	})
+	owner := a.owner()
+	me := owner.visitor().Account
+	anna := addAccount(t, owner, "anna", "viewer")
+	a.browser().api("POST", "login", map[string]string{"name": "anna", "password": "wrong"})
+	a.signInAs("anna")
+	want(t, owner.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": "second"}), 200, "")
+	code := resetCode(t, a, log)
+	want(t, a.browser().api("POST", "reset", map[string]string{"code": code, "password": "third"}), 200, "")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{me + " " + ownerPassword, anna + " password of anna", anna + " password of anna", me + " second", me + " third"}; !slices.Equal(heard, want) {
+		t.Errorf("heard %q, want %q", heard, want)
 	}
 }

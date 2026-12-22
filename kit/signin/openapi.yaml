@@ -669,6 +669,7 @@ paths:
               type: object
               properties:
                 askPassword: { type: boolean }
+                signIn: { type: boolean, description: Turning it off wants a sign-in from moments ago. }
       responses:
         "200": { $ref: "#/components/responses/Settings" }
         "403": { $ref: "#/components/responses/Error" }
@@ -795,11 +796,14 @@ components:
         application/json:
           schema:
             type: object
-            required: [askPassword]
+            required: [askPassword, signIn]
             properties:
               askPassword:
                 type: boolean
                 description: Before a change that wants a sign-in from moments ago, the app asks for the password instead of a new sign-in. On unless an admin turned it off.
+              signIn:
+                type: boolean
+                description: "The app asks who comes in. Turned off, everyone comes in as the owner, via noSignIn, and has to sign in only to change the ways in."
   schemas:
     Error:
       type: object
@@ -887,7 +891,7 @@ components:
         - throttled
     Via:
       type: string
-      enum: [open, password, passkey, service, token, door]
+      enum: [open, noSignIn, password, passkey, service, token, door]
     Visitor:
       type: object
       required: [role, via]

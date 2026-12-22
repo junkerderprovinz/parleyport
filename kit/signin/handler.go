@@ -151,6 +151,11 @@ func (a *Auth) serveAPI(w http.ResponseWriter, r *http.Request, pattern string, 
 			fail(w, http.StatusForbidden, "notWithToken")
 			return
 		}
+		// Anyone may turn the sign-in on again, and nothing else about it.
+		if f.v.Via == ViaNoSignIn && r.Method != http.MethodGet && pattern != "PATCH settings" {
+			fail(w, http.StatusUnauthorized, "signInFirst")
+			return
+		}
 		if need == member || need == adminAccount {
 			switch f.v.Via {
 			case ViaAnyone:

@@ -78,7 +78,12 @@ func (a *Auth) find(w http.ResponseWriter, r *http.Request) *found {
 		f.ok, f.v = true, v
 		return f
 	}
-	f.v, f.ok = a.byDoor(r)
+	if f.v, f.ok = a.byDoor(r); f.ok || !a.NoSignIn() {
+		return f
+	}
+	if acc, err := a.owner(ctx); err == nil {
+		f.v, f.ok = a.visitorOf(acc, ViaNoSignIn, ""), true
+	}
 	return f
 }
 

@@ -114,6 +114,7 @@ func (a *Auth) postLogin(w http.ResponseWriter, r *http.Request, f *found) {
 	if acc.Password == "" || !password.Current(acc.Password) {
 		a.rehash(ctx, acc, in.Password)
 	}
+	a.heardPassword(ctx, acc.ID, in.Password)
 	if acc.twoFactor() {
 		raw := token.Random(32)
 		a.steps.put(a.macHex("step", raw), step{account: acc.ID, epoch: acc.Epoch, expires: now.Add(stepLife)}, now)
@@ -255,6 +256,12 @@ func (a *Auth) signedIn(w http.ResponseWriter, r *http.Request, f *found, id str
 		a.cfg.Hooks.SignedIn(ctx, v, groups)
 	}
 	ok(w, map[string]any{"visitor": v})
+}
+
+func (a *Auth) heardPassword(ctx context.Context, account, password string) {
+	if a.cfg.Hooks.Password != nil {
+		a.cfg.Hooks.Password(ctx, account, password)
+	}
 }
 
 // signInAccount is the account a password sign-in with name is for.

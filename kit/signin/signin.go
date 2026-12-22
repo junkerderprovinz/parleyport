@@ -25,7 +25,8 @@ import (
 type Via string
 
 const (
-	ViaAnyone   Via = "open" // nobody can sign in, so everyone is admin
+	ViaAnyone   Via = "open"     // nobody can sign in, so everyone is admin
+	ViaNoSignIn Via = "noSignIn" // an admin turned the sign-in off, so everyone is the owner
 	ViaPassword Via = "password"
 	ViaPasskey  Via = "passkey"
 	ViaService  Via = "service" // a sign-in service over OIDC
@@ -167,6 +168,10 @@ type Hooks struct {
 	// SignedIn runs after every sign-in with the service groups the sign-in
 	// service reported.
 	SignedIn func(ctx context.Context, v Visitor, groups []string)
+	// Password runs with every password that somebody sets for account or
+	// signs in with, once it counts, for an app that locks its key with it
+	// as well. The package keeps no password itself.
+	Password func(ctx context.Context, account, password string)
 	// Admit runs whenever a sign-in service lets someone through, also on a
 	// silent renewal, so the app decides who comes in. An error turns them
 	// away and ends the sessions and tokens of their account. A role, unless
@@ -238,6 +243,7 @@ type Auth struct {
 	// noPassword is whether no account has a password, which opens the app
 	// unless Config.Closed keeps it closed.
 	noPassword atomic.Bool
+	noSignIn   atomic.Bool
 	// byService is whether a sign-in service an admin added is on, which
 	// closes the app without a password.
 	byService atomic.Bool
@@ -358,6 +364,11 @@ func (a *Auth) Anyone() bool {
 	return a.noPassword.Load() && !a.byService.Load() && (a.cfg.Closed == nil || !a.cfg.Closed())
 }
 
+// NoSignIn reports whether an admin turned the sign-in off. The app then lets
+// everyone in as its owner while the password stays set, and only a visitor
+// who signed in changes the ways in.
+func (a *Auth) NoSignIn() bool { return a.noSignIn.Load() && !a.Anyone() }
+
 // From returns the visitor Guard found for the request of ctx.
 func From(ctx context.Context) (Visitor, bool) {
 	f, ok := ctx.Value(ctxKey{}).(*found)
@@ -421,6 +432,11 @@ func (a *Auth) start(ctx context.Context) error {
 	if err := a.pinPassword(ctx, &m); err != nil {
 		return err
 	}
+	s, err := a.settings(ctx)
+	if err != nil {
+		return fmt.Errorf("signin: reading the store: %w", err)
+	}
+	a.noSignIn.Store(s.NoSignIn)
 	return a.refreshOpen(ctx)
 }
 

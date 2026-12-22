@@ -226,6 +226,7 @@ func (a *Auth) SetPassword(r *http.Request, id, password string) error {
 	})
 	if err == nil {
 		a.runEndings(ctx)
+		a.heardPassword(ctx, id, password)
 	}
 	return err
 }

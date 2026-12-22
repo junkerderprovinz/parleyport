@@ -15,6 +15,8 @@ type settings struct {
 	// NoQuestion turns off the password question before a change that wants
 	// a fresh sign-in. Without the question, the visitor signs in anew.
 	NoQuestion bool `json:"noQuestion,omitempty"`
+	// NoSignIn lets everyone in as the owner without a sign-in.
+	NoSignIn bool `json:"noSignIn,omitempty"`
 }
 
 func (a *Auth) settings(ctx context.Context) (settings, error) {
@@ -30,7 +32,7 @@ func (a *Auth) settings(ctx context.Context) (settings, error) {
 // answer.
 func (a *Auth) asks(ctx context.Context, f *found) bool {
 	s, err := a.settings(ctx)
-	if err != nil || s.NoQuestion || f.v.Account == "" {
+	if err != nil || s.NoQuestion || f.v.Account == "" || f.v.Via == ViaNoSignIn {
 		return false
 	}
 	acc, err := a.account(ctx, f.v.Account)
@@ -56,14 +58,23 @@ func (a *Auth) getSettings(w http.ResponseWriter, r *http.Request, _ *found) {
 		a.internal(w, err)
 		return
 	}
-	ok(w, map[string]bool{"askPassword": !s.NoQuestion})
+	ok(w, s.answer())
+}
+
+func (s settings) answer() map[string]bool {
+	return map[string]bool{"askPassword": !s.NoQuestion, "signIn": !s.NoSignIn}
 }
 
 func (a *Auth) patchSettings(w http.ResponseWriter, r *http.Request, f *found) {
 	var in struct {
 		AskPassword *bool `json:"askPassword"`
+		SignIn      *bool `json:"signIn"`
 	}
 	if !readJSON(w, r, smallBody, &in) {
+		return
+	}
+	if in.SignIn != nil && !*in.SignIn && !a.fresh(f) {
+		a.notFresh(w, r, f)
 		return
 	}
 	ctx := r.Context()
@@ -74,14 +85,22 @@ func (a *Auth) patchSettings(w http.ResponseWriter, r *http.Request, f *found) {
 		return
 	}
 	s, err := a.settings(ctx)
-	if err == nil && in.AskPassword != nil {
-		s.NoQuestion = !*in.AskPassword
+	if err == nil {
+		if in.AskPassword != nil {
+			s.NoQuestion = !*in.AskPassword
+		}
+		if in.SignIn != nil {
+			s.NoSignIn = !*in.SignIn
+		}
 		err = a.cfg.Store.Apply(ctx, a.doc(kindMeta, settingsID, s))
+	}
+	if err == nil {
+		a.noSignIn.Store(s.NoSignIn)
 	}
 	a.mu.Unlock()
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
-	ok(w, map[string]bool{"askPassword": !s.NoQuestion})
+	ok(w, s.answer())
 }
