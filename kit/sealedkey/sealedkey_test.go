@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,6 +161,23 @@ func TestARecoveryCodeOpensTheKeyOnce(t *testing.T) {
 	}
 	if err := open(t, path, on("server-three")).Unlock(codes[0]); !errors.Is(err, ErrWrong) {
 		t.Errorf("a replaced code = %v", err)
+	}
+}
+
+func TestTheLastCodeLeavesNoOtherWayIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	codes, err := open(t, path, on("server-one")).NewCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, code := range codes {
+		b := open(t, path, on(fmt.Sprint("moved ", i)))
+		if err := b.Unlock(code); err != nil {
+			t.Fatal(err)
+		}
+		if s := b.State(); s.Recoverable != (i < len(codes)-1) || s.Readable == s.Recoverable {
+			t.Errorf("state after code %d = %+v", i+1, s)
+		}
 	}
 }
 

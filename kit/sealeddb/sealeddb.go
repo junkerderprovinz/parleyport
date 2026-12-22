@@ -12,6 +12,7 @@ import (
 	"crypto/hkdf"
 	"crypto/sha256"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ncruces/go-sqlite3"
@@ -51,9 +53,15 @@ type Options struct {
 	Pragmas []string
 }
 
+// DB is an open database whose form Reseal can change.
+type DB struct {
+	*sql.DB
+	conns *connector
+}
+
 // Open opens the database at path, making it where there is none and
 // converting it where o asks for the other form.
-func Open(ctx context.Context, path string, o Options) (*sql.DB, error) {
+func Open(ctx context.Context, path string, o Options) (*DB, error) {
 	hexKey, err := deriveKey(o.Key)
 	if err != nil {
 		return nil, err
@@ -63,13 +71,8 @@ func Open(ctx context.Context, path string, o Options) (*sql.DB, error) {
 			return nil, fmt.Errorf("sealeddb: convert %s: %w", path, err)
 		}
 	}
-	if o.Clear {
-		hexKey = ""
-	}
-	db, err := open(path, hexKey, o.Pragmas...)
-	if err != nil {
-		return nil, fmt.Errorf("sealeddb: open %s: %w", path, err)
-	}
+	conns := &connector{path: path, hexKey: hexKey, clear: o.Clear, pragmas: o.Pragmas}
+	db := &DB{DB: sql.OpenDB(conns), conns: conns}
 	if _, err := db.ExecContext(ctx, `SELECT count(*) FROM sqlite_schema`); err != nil {
 		_ = db.Close()
 		if errors.Is(err, sqlite3.NOTADB) {
@@ -80,14 +83,73 @@ func Open(ctx context.Context, path string, o Options) (*sql.DB, error) {
 	return db, nil
 }
 
-// Copy writes a consistent copy of db to dest, which must not exist yet,
-// encrypted with key or in the clear without one.
-func Copy(ctx context.Context, db *sql.DB, dest string, key []byte) error {
+// Reseal encrypts the open database, or takes it back to the clear. Queries
+// that come in meanwhile wait, and one that goes on for longer than the busy
+// timeout leaves the database as it was, with an error. The database has to be
+// in WAL mode, where every open connection holds a lock on the file.
+func (d *DB) Reseal(ctx context.Context, clear bool) error {
+	c := d.conns
+	if c.hexKey == "" {
+		return errors.New("sealeddb: the database was opened without a key")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.clear == clear {
+		return nil
+	}
+	d.SetMaxIdleConns(0)
+	defer d.SetMaxIdleConns(idleConns)
+	if err := convert(ctx, c.path, c.hexKey, clear); err != nil {
+		return fmt.Errorf("sealeddb: convert %s: %w", c.path, err)
+	}
+	c.clear = clear
+	return nil
+}
+
+// idleConns is what database/sql keeps open by default.
+const idleConns = 2
+
+// connector opens the connections of a DB in the form the file has.
+type connector struct {
+	path, hexKey string
+	pragmas      []string
+
+	mu    sync.RWMutex
+	clear bool
+}
+
+func (c *connector) Driver() sqldriver.Driver { return &driver.SQLite{} }
+
+func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	hexKey := c.hexKey
+	if c.clear {
+		hexKey = ""
+	}
+	inner, err := (&driver.SQLite{}).OpenConnector(uri(c.path, layer(hexKey)))
+	if err != nil {
+		return nil, err
+	}
+	conn, err := inner.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := prepare(conn.(driver.Conn).Raw(), hexKey, c.pragmas); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// Copy writes a consistent copy of the database to dest, which must not exist
+// yet, encrypted with key or in the clear without one.
+func (d *DB) Copy(ctx context.Context, dest string, key []byte) error {
 	hexKey, err := deriveKey(key)
 	if err != nil {
 		return err
 	}
-	if err := vacuumInto(ctx, db, dest, hexKey); err != nil {
+	if err := vacuumInto(ctx, d.DB, dest, hexKey); err != nil {
 		return fmt.Errorf("sealeddb: copy to %s: %w", dest, err)
 	}
 	return nil
@@ -105,23 +167,25 @@ func deriveKey(key []byte) (string, error) {
 }
 
 func open(path, hexKey string, pragmas ...string) (*sql.DB, error) {
-	return driver.Open(uri(path, layer(hexKey)), func(c *sqlite3.Conn) error {
-		// The key has to be there before anything reads the file.
-		if hexKey != "" {
-			if err := c.Exec(`PRAGMA hexkey='` + hexKey + `'`); err != nil {
-				return err
-			}
-		}
-		if err := c.BusyTimeout(busyTimeout); err != nil {
+	return driver.Open(uri(path, layer(hexKey)), func(c *sqlite3.Conn) error { return prepare(c, hexKey, pragmas) })
+}
+
+func prepare(c *sqlite3.Conn, hexKey string, pragmas []string) error {
+	// The key has to be there before anything reads the file.
+	if hexKey != "" {
+		if err := c.Exec(`PRAGMA hexkey='` + hexKey + `'`); err != nil {
 			return err
 		}
-		for _, p := range pragmas {
-			if err := c.Exec(`PRAGMA ` + p); err != nil {
-				return err
-			}
+	}
+	if err := c.BusyTimeout(busyTimeout); err != nil {
+		return err
+	}
+	for _, p := range pragmas {
+		if err := c.Exec(`PRAGMA ` + p); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // layer is SQLite's name for what reads and writes the file.

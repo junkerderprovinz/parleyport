@@ -3,7 +3,6 @@ package sealeddb_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +20,7 @@ var (
 	wal = []string{"journal_mode=WAL"}
 )
 
-func open(t *testing.T, path string, key []byte) *sql.DB {
+func open(t *testing.T, path string, key []byte) *sealeddb.DB {
 	t.Helper()
 	db, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key, Pragmas: wal})
 	if err != nil {
@@ -31,14 +30,14 @@ func open(t *testing.T, path string, key []byte) *sql.DB {
 	return db
 }
 
-func exec(t *testing.T, db *sql.DB, query string, args ...any) {
+func exec(t *testing.T, db *sealeddb.DB, query string, args ...any) {
 	t.Helper()
 	if _, err := db.ExecContext(t.Context(), query, args...); err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
 }
 
-func fill(t *testing.T, db *sql.DB) {
+func fill(t *testing.T, db *sealeddb.DB) {
 	t.Helper()
 	exec(t, db, `CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)`)
 	exec(t, db, `CREATE INDEX files_name ON files (name)`)
@@ -48,7 +47,7 @@ func fill(t *testing.T, db *sql.DB) {
 	exec(t, db, `PRAGMA user_version = 4`)
 }
 
-func count(t *testing.T, db *sql.DB) (n int) {
+func count(t *testing.T, db *sealeddb.DB) (n int) {
 	t.Helper()
 	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM files WHERE name LIKE ?`, secretName+"%").Scan(&n); err != nil {
 		t.Fatal(err)
@@ -157,6 +156,75 @@ func TestAnEncryptedDatabaseGoesBackToTheClear(t *testing.T) {
 	}
 }
 
+func TestAnOpenDatabaseIsSealedWhileItIsWrittenTo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	db, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key, Clear: true, Pragmas: wal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fill(t, db)
+
+	stop := make(chan struct{})
+	var wrote int
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := db.ExecContext(t.Context(), `INSERT INTO files (name) VALUES (?)`, secretName); err != nil {
+				t.Errorf("write %d: %v", wrote, err)
+				return
+			}
+			wrote++
+		}
+	})
+	for _, clear := range []bool{false, true, false} {
+		if err := db.Reseal(t.Context(), clear); err != nil {
+			t.Fatalf("clear %v: %v", clear, err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if n := count(t, db); n != 500+wrote {
+		t.Errorf("%d rows, want %d", n, 500+wrote)
+	}
+	db.Close()
+	if found := leaks(t, filepath.Dir(path)); found != nil {
+		t.Errorf("readable files are left: %v", found)
+	}
+}
+
+func TestADatabaseWithARunningReaderStaysInItsForm(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	db, err := sealeddb.Open(t.Context(), path, sealeddb.Options{Key: key, Clear: true, Pragmas: wal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fill(t, db)
+	rows, err := db.QueryContext(t.Context(), `SELECT name FROM files`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows.Next()
+	soon, cancel := context.WithTimeout(t.Context(), sealeddb.BusyForTests)
+	defer cancel()
+	if err := db.Reseal(soon, false); err == nil {
+		t.Error("the database was replaced under a reader")
+	}
+	rows.Close()
+	if n := count(t, db); n != 500 {
+		t.Errorf("%d rows, want 500", n)
+	}
+	if err := db.Reseal(t.Context(), false); err != nil {
+		t.Errorf("once the reader is done: %v", err)
+	}
+}
+
 func TestRowsStillInTheLogAreTakenOver(t *testing.T) {
 	dir := t.TempDir()
 	from := open(t, filepath.Join(dir, "a.db"), nil)
@@ -249,7 +317,7 @@ func TestACopyGoesOutWithOrWithoutAKey(t *testing.T) {
 	fill(t, db)
 	for name, k := range map[string][]byte{"plain.db": nil, "sealed.db": bytes.Repeat([]byte{9}, sealeddb.KeySize)} {
 		dest := filepath.Join(t.TempDir(), name)
-		if err := sealeddb.Copy(t.Context(), db, dest, k); err != nil {
+		if err := db.Copy(t.Context(), dest, k); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if got := leaks(t, filepath.Dir(dest)); (got == nil) != (k != nil) {

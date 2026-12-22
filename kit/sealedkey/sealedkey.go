@@ -169,7 +169,7 @@ func (f file) codes() int {
 	return len(f.Codes.Boxes)
 }
 
-func (f file) recoverable() bool { return len(f.Passwords) > 0 || f.codes() > 0 }
+func (f file) recoverable() bool { return len(f.Passwords) > 0 || f.Codes != nil }
 
 // seals reports whether the key of f is sealed to the machine.
 func (b *Box) seals(f file) bool {
@@ -195,6 +195,10 @@ func (b *Box) Unlock(secret string) error {
 		if key, at := b.file.Codes.open("code", code); at >= 0 {
 			b.key = key
 			return b.keep(func(f *file) error {
+				if len(f.Codes.Boxes) == 1 {
+					f.Codes = nil
+					return nil
+				}
 				left := *f.Codes
 				left.Boxes = slices.Delete(slices.Clone(left.Boxes), at, at+1)
 				f.Codes = &left
