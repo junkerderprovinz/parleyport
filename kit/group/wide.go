@@ -213,15 +213,20 @@ func wideBase(u string) (string, bool) {
 	return "http://" + net.JoinHostPort(ip.String(), portOf(p)), true
 }
 
-// noteWide records u as where member id takes calls over Yggdrasil.
+// noteWide records u as where member id takes calls over Yggdrasil. An address
+// the group did not know lets it punch a link to the member.
 func (g *Group) noteWide(id, u string) {
 	base, ok := wideBase(u)
 	if !ok || id == g.self {
 		return
 	}
 	g.mu.Lock()
+	known := g.wide[id] == base
 	g.wide[id] = base
 	g.mu.Unlock()
+	if !known {
+		g.poke()
+	}
 }
 
 // wideOf is the Yggdrasil address of member id, "" for none.

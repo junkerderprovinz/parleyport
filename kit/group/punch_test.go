@@ -39,3 +39,19 @@ func TestMembersShowTheirPunchedLink(t *testing.T) {
 		return linked(a, b.id) && linked(b, a.id)
 	})
 }
+
+func TestLearningAnAddressLooksForADirectLinkAtOnce(t *testing.T) {
+	g := &Group{wide: map[string]string{}, kick: make(chan struct{}, 1), stirred: make(chan struct{}, 1)}
+	g.noteWide("bravo", "http://[200:1234::1]:80")
+	select {
+	case <-g.kick:
+	default:
+		t.Fatal("the group waits for its next tick")
+	}
+	g.noteWide("bravo", "http://[200:1234::1]:80")
+	select {
+	case <-g.kick:
+		t.Fatal("an address the group knew woke it again")
+	default:
+	}
+}
