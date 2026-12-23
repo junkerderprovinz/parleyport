@@ -181,6 +181,9 @@ func (a *Auth) stillValid(ctx context.Context, f *found) (*account, error) {
 	if acc.Blocked {
 		return nil, errors.New("account blocked")
 	}
+	if f.v.Via == ViaNoSignIn && f.v.epoch != acc.Epoch {
+		return nil, errors.New("password changed")
+	}
 	if f.v.session != "" {
 		s := new(session)
 		if err := a.load(ctx, kindSession, f.v.session, s); err != nil {

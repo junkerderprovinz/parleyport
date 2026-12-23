@@ -160,7 +160,8 @@ paths:
       description: |
         While the app is open, this sets the first password, and whoever sets
         it becomes the owner and is signed in. A change needs the current
-        password and ends every other session.
+        password and ends every other session. It works with the sign-in
+        turned off too, and signs nobody in then.
       requestBody:
         required: true
         content:
@@ -803,7 +804,7 @@ components:
                 description: Before a change that wants a sign-in from moments ago, the app asks for the password instead of a new sign-in. On unless an admin turned it off.
               signIn:
                 type: boolean
-                description: "The app asks who comes in. Turned off, everyone comes in as the owner, via noSignIn, and has to sign in only to change the ways in."
+                description: "The app asks who comes in. Turned off, everyone comes in as the owner, via noSignIn, and has to sign in only to change the ways in. The password is the exception: whoever knows it can change or remove it."
   schemas:
     Error:
       type: object

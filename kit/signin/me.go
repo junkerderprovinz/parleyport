@@ -77,7 +77,7 @@ func (a *Auth) putPassword(w http.ResponseWriter, r *http.Request, f *found) {
 		a.firstPassword(w, r, f, strings.TrimSpace(in.Name), in.Next)
 		return
 	}
-	if f.v.Account == "" || f.v.session == "" {
+	if f.v.Account == "" || f.v.session == "" && f.v.Via != ViaNoSignIn {
 		fail(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -113,7 +113,9 @@ func (a *Auth) putPassword(w http.ResponseWriter, r *http.Request, f *found) {
 	acc.Password, acc.LegacyPassword = hash, ""
 	acc.Epoch++
 	docs := append(a.endingsOf(acc, EndPassword), a.doc(kindAccount, acc.ID, acc))
-	docs = append(docs, a.newSession(w, r, f, a.reissue(r, f, acc))...)
+	if f.v.session != "" {
+		docs = append(docs, a.newSession(w, r, f, a.reissue(r, f, acc))...)
+	}
 	err = a.cfg.Store.Apply(ctx, docs...)
 	a.mu.Unlock()
 	if err != nil {

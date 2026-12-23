@@ -129,6 +129,15 @@ func (a *Auth) cookiePath(path string) string {
 	return a.under(path)
 }
 
+// withoutSignIn are the changes left while the sign-in is off. Anyone may turn
+// it on again, and the password also guards what the app encrypts, so whoever
+// knows it can change or remove it.
+var withoutSignIn = map[string]bool{
+	"PATCH settings":     true,
+	"PUT me/password":    true,
+	"DELETE me/password": true,
+}
+
 func (a *Auth) serveAPI(w http.ResponseWriter, r *http.Request, pattern string, need access, fn route) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -151,8 +160,7 @@ func (a *Auth) serveAPI(w http.ResponseWriter, r *http.Request, pattern string, 
 			fail(w, http.StatusForbidden, "notWithToken")
 			return
 		}
-		// Anyone may turn the sign-in on again, and nothing else about it.
-		if f.v.Via == ViaNoSignIn && r.Method != http.MethodGet && pattern != "PATCH settings" {
+		if f.v.Via == ViaNoSignIn && r.Method != http.MethodGet && !withoutSignIn[pattern] {
 			fail(w, http.StatusUnauthorized, "signInFirst")
 			return
 		}

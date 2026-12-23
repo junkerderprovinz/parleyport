@@ -86,7 +86,6 @@ func TestWithTheSignInOffEveryoneIsTheOwner(t *testing.T) {
 	if got := visitor.api("GET", "options", nil).json(t); got["open"] != false || got["signedIn"] != true {
 		t.Fatalf("options = %v", got)
 	}
-	want(t, visitor.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": "another good password"}), 401, "signInFirst")
 	want(t, visitor.api("POST", "me/tokens", map[string]any{"name": "script", "scopes": []string{"read"}}), 401, "signInFirst")
 	if visitor.api("GET", "me", nil).json(t)["askPassword"] != false {
 		t.Error("a visitor without a session is asked for the password")
@@ -114,5 +113,73 @@ func TestAFirstPasswordTurnsTheSignInOn(t *testing.T) {
 	a.owner()
 	if v := a.browser().visitor(); v.Via != "" {
 		t.Errorf("behind the new password a visitor is %+v", v)
+	}
+}
+
+func TestWithTheSignInOffTheCurrentPasswordChangesIt(t *testing.T) {
+	a := newApp(t)
+	owner := a.owner()
+	want(t, owner.api("PATCH", "settings", map[string]bool{"signIn": false}), 200, "")
+
+	visitor := a.browser()
+	want(t, visitor.api("PUT", "me/password", map[string]string{"next": "another good password"}), 401, "wrongPassword")
+	want(t, visitor.api("PUT", "me/password", map[string]string{"current": "a guess", "next": "another good password"}), 401, "wrongPassword")
+	want(t, visitor.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": "another good password"}), 200, "")
+	if visitor.cookie("session") != nil {
+		t.Error("the change signs the visitor in")
+	}
+	if v := visitor.visitor(); v.Via != signin.ViaNoSignIn {
+		t.Errorf("after the change the visitor is %+v", v)
+	}
+	if v := owner.visitor(); v.Via != signin.ViaNoSignIn {
+		t.Errorf("the owner's session outlives the change: %+v", v)
+	}
+	want(t, a.browser().api("POST", "login", map[string]string{"password": ownerPassword}), 401, "wrongPassword")
+	want(t, a.browser().api("POST", "login", map[string]string{"password": "another good password"}), 200, "")
+}
+
+func TestWithTheSignInOffTheCurrentPasswordRemovesIt(t *testing.T) {
+	a := newApp(t)
+	want(t, a.owner().api("PATCH", "settings", map[string]bool{"signIn": false}), 200, "")
+	visitor := a.browser()
+	want(t, visitor.api("DELETE", "me/password", map[string]string{"current": "a guess"}), 401, "wrongPassword")
+	want(t, visitor.api("DELETE", "me/password", map[string]string{"current": ownerPassword}), 200, "")
+	if v := visitor.visitor(); v.Via != signin.ViaAnyone {
+		t.Errorf("without a password a visitor is %+v", v)
+	}
+}
+
+func TestWithTheSignInOffGuessesAtThePasswordAreSlowedDown(t *testing.T) {
+	a := newApp(t)
+	want(t, a.owner().api("PATCH", "settings", map[string]bool{"signIn": false}), 200, "")
+	visitor := a.browser()
+	for i := 0; ; i++ {
+		method, body := "PUT", map[string]string{"current": "a guess", "next": "another good password"}
+		if i%2 == 1 {
+			method, body = "DELETE", map[string]string{"current": "a guess"}
+		}
+		if visitor.api(method, "me/password", body).Status == 429 {
+			break
+		}
+		if i == 50 {
+			t.Fatal("fifty wrong guesses in a row are all checked")
+		}
+	}
+	want(t, visitor.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": "another good password"}), 429, "throttled")
+	want(t, visitor.api("DELETE", "me/password", map[string]string{"current": ownerPassword}), 429, "throttled")
+}
+
+func TestWithTheSignInOffOnlyOneOfTwoChangesAtOnceCounts(t *testing.T) {
+	a := newApp(t)
+	want(t, a.owner().api("PATCH", "settings", map[string]bool{"signIn": false}), 200, "")
+	status := make(chan int, 2)
+	for _, next := range []string{"the first new password", "the second new password"} {
+		b := a.browser()
+		go func() {
+			status <- b.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": next}).Status
+		}()
+	}
+	if one, two := <-status, <-status; one+two != 200+401 {
+		t.Errorf("two changes at once = %d and %d", one, two)
 	}
 }
