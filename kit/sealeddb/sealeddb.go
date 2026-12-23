@@ -28,6 +28,8 @@ import (
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/vfs/adiantum" // the encrypting file layer
+
+	"github.com/junkerderprovinz/parleyport/kit/internal/rename"
 )
 
 // KeySize is the length of an app's key in bytes.
@@ -70,6 +72,7 @@ func Open(ctx context.Context, path string, o Options) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	dropLeftover(ctx, path)
 	conns := &connector{path: path, hexKey: hexKey, clear: o.Clear, pragmas: o.Pragmas}
 	if hexKey != "" {
 		done, err := isAs(path, o.Clear)
@@ -235,9 +238,22 @@ func vacuumInto(ctx context.Context, db *sql.DB, dest, hexKey string) error {
 	if hexKey != "" {
 		query.Set("hexkey", hexKey)
 	}
-	_, err := db.ExecContext(ctx, `VACUUM INTO ?`, uri(dest, query))
-	return err
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, uri(dest, query)); err != nil {
+		return copyError{err: err, query: "?" + query.Encode()}
+	}
+	return nil
 }
+
+// copyError leaves the query of the copy's address out of err, which SQLite
+// repeats with the key in it. It has no Unwrap, since that would hand out err.
+type copyError struct {
+	err   error
+	query string
+}
+
+func (e copyError) Error() string { return strings.ReplaceAll(e.err.Error(), e.query, "") }
+
+func (e copyError) Is(target error) bool { return errors.Is(e.err, target) }
 
 // convert replaces the database by a copy that is in the clear or encrypted
 // with hexKey. The one it replaces goes only after the copy has been read back
@@ -249,7 +265,7 @@ func convert(ctx context.Context, path, hexKey string, clear bool, wait time.Dur
 	if err != nil || done {
 		return err
 	}
-	next := path + ".converted"
+	next := converted(path)
 	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -264,7 +280,31 @@ func convert(ctx context.Context, path, hexKey string, clear bool, wait time.Dur
 		}
 		return err
 	}
-	return os.Rename(next, path)
+	if err := rename.File(next, path); err != nil {
+		_ = os.Remove(next)
+		return err
+	}
+	return nil
+}
+
+// converted is where the copy that replaces path is written.
+func converted(path string) string { return path + ".converted" }
+
+// dropLeftover removes the copy a crash left beside path, which can be a
+// readable one of a database that stays encrypted. Where that fails, the next
+// Open tries again.
+func dropLeftover(ctx context.Context, path string) {
+	for _, file := range []string{converted(path), path} {
+		if _, err := os.Stat(file); err != nil {
+			return
+		}
+	}
+	unlock, err := lock(ctx, path+".converting")
+	if err != nil {
+		return
+	}
+	defer unlock()
+	_ = os.Remove(converted(path))
 }
 
 func convertInto(ctx context.Context, path, pathKey, next, nextKey string, wait time.Duration) error {

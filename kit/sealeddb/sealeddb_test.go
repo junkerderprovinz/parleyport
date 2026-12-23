@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/ncruces/go-sqlite3"
 
 	"github.com/junkerderprovinz/parleyport/kit/sealeddb"
 )
@@ -330,5 +334,80 @@ func TestACopyGoesOutWithOrWithoutAKey(t *testing.T) {
 		if n := count(t, open(t, dest, k)); n != 500 {
 			t.Errorf("%s: %d rows, want 500", name, n)
 		}
+	}
+}
+
+func TestAnErrorKeepsTheKeyToItself(t *testing.T) {
+	dir := t.TempDir()
+	db := open(t, filepath.Join(dir, "a.db"), key)
+	fill(t, db)
+	err := db.Copy(t.Context(), filepath.Join(dir, "missing", "copy.db"), key)
+	if err == nil {
+		t.Fatal("the copy went into a folder that is not there")
+	}
+	if strings.Contains(err.Error(), "hexkey") || !strings.Contains(err.Error(), "copy.db") {
+		t.Errorf("err = %v", err)
+	}
+	if !errors.Is(err, sqlite3.CANTOPEN) {
+		t.Errorf("the reason is lost: %v", err)
+	}
+}
+
+func TestACopyACrashLeftBehindGoesAtTheNextOpen(t *testing.T) {
+	for name, o := range map[string]sealeddb.Options{"sealed": {Key: key}, "in the clear": {Key: key, Clear: true}, "without a key": {}} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "a.db")
+			db, err := sealeddb.Open(t.Context(), path, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fill(t, db)
+			_ = db.Close()
+			if err := os.WriteFile(path+".converted", []byte("half a copy"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if db, err = sealeddb.Open(t.Context(), path, o); err != nil {
+				t.Fatal(err)
+			}
+			if n := count(t, db); n != 500 {
+				t.Errorf("%d rows, want 500", n)
+			}
+			_ = db.Close()
+			if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+				t.Errorf("left behind: %v", entries)
+			}
+		})
+	}
+}
+
+func TestACopyWithoutItsDatabaseStays(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	if err := os.WriteFile(path+".converted", []byte("all there is"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db := open(t, path, key)
+	_ = db.Close()
+	if _, err := os.Stat(path + ".converted"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAReaderOfTheFileOnlyDelaysTheConversion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	plain := open(t, path, nil)
+	fill(t, plain)
+	_ = plain.Close()
+	scanner, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(time.Second, func() { _ = scanner.Close() })
+	db := open(t, path, key)
+	if n := count(t, db); n != 500 {
+		t.Errorf("%d rows, want 500", n)
+	}
+	_ = db.Close()
+	if found := leaks(t, filepath.Dir(path)); found != nil {
+		t.Errorf("readable files are left: %v", found)
 	}
 }
