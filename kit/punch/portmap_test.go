@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -99,4 +100,28 @@ func TestTheGatewaysGuessedAreTheFirstHostOfEachPrivateNetwork(t *testing.T) {
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("gateways %v, want %v", got, want)
 	}
+}
+
+func TestAMappingWithoutALifetimeIsRenewedOnceAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		p := &Port{ctx: ctx, cancel: cancel}
+		asked := 0
+		try := func(_ context.Context, _ netip.AddrPort, _ uint16, life time.Duration) (netip.AddrPort, time.Duration, error) {
+			if life > 0 {
+				asked++
+			}
+			if asked > 100 {
+				cancel()
+			}
+			return netip.AddrPort{}, 0, nil
+		}
+		p.wg.Go(func() { p.renew(netip.AddrPort{}, 5000, 0, try) })
+		time.Sleep(10*time.Minute + time.Second)
+		cancel()
+		p.wg.Wait()
+		if asked != 10 {
+			t.Fatalf("the gateway was asked %d times in ten minutes, want 10", asked)
+		}
+	})
 }

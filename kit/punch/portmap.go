@@ -56,8 +56,9 @@ func (p *Port) setMapped(addr netip.AddrPort) {
 	p.mu.Unlock()
 }
 
-// renew asks for the mapping again halfway through each lifetime and gives
-// it back when the port closes.
+// renew asks for the mapping again halfway through each lifetime, at most once
+// a minute since a gateway may grant one of zero, and gives it back when the
+// port closes.
 func (p *Port) renew(gw netip.AddrPort, internal uint16, life time.Duration, try func(context.Context, netip.AddrPort, uint16, time.Duration) (netip.AddrPort, time.Duration, error)) {
 	for {
 		select {
@@ -66,7 +67,7 @@ func (p *Port) renew(gw netip.AddrPort, internal uint16, life time.Duration, try
 			_, _, _ = try(ctx, gw, internal, 0)
 			cancel()
 			return
-		case <-time.After(life / 2):
+		case <-time.After(max(life/2, time.Minute)):
 		}
 		ctx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
 		if _, l, err := try(ctx, gw, internal, mapLifetime); err == nil {
