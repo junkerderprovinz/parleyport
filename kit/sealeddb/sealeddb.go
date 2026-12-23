@@ -163,7 +163,14 @@ func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := prepare(conn.(driver.Conn).Raw(), hexKey, c.pragmas); err != nil {
+	raw := conn.(driver.Conn).Raw()
+	err = prepare(raw, hexKey, c.pragmas)
+	if err == nil {
+		// Switching a file to WAL mode leaves it without a lock until the first
+		// read, and Reseal would replace it under this connection.
+		err = raw.Exec(`SELECT count(*) FROM sqlite_schema`)
+	}
+	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}

@@ -229,6 +229,34 @@ func TestADatabaseWithARunningReaderStaysInItsForm(t *testing.T) {
 	}
 }
 
+func TestAConnectionThatHasNotQueriedYetKeepsTheDatabaseInItsForm(t *testing.T) {
+	db, err := sealeddb.Open(t.Context(), filepath.Join(t.TempDir(), "a.db"), sealeddb.Options{Key: key, Clear: true, Pragmas: wal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	fill(t, db)
+	if err := db.Reseal(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	soon, cancel := context.WithTimeout(t.Context(), sealeddb.BusyForTests)
+	defer cancel()
+	if err := db.Reseal(soon, true); err == nil {
+		t.Error("the database was replaced under an open connection")
+	}
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO files (name) VALUES (?)`, secretName); err != nil {
+		t.Errorf("write on the open connection: %v", err)
+	}
+	_ = conn.Close()
+	if n := count(t, db); n != 501 {
+		t.Errorf("%d rows, want 501", n)
+	}
+}
+
 func TestRowsStillInTheLogAreTakenOver(t *testing.T) {
 	dir := t.TempDir()
 	from := open(t, filepath.Join(dir, "a.db"), nil)
