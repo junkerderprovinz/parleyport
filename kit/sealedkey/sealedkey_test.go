@@ -316,3 +316,89 @@ func TestAKeyThatCannotBeKeptStaysLocked(t *testing.T) {
 		t.Error("the key is open but the next start would not know it")
 	}
 }
+
+func TestTheSealFollowsTheMachineAsItsPartsChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	key := keyOf(t, withPassword(t, path, on("disk one", "disk two")))
+	for _, disks := range [][]string{{"disk two", "disk three"}, {"disk three", "disk four"}, {"disk four"}} {
+		if !bytes.Equal(keyOf(t, open(t, path, on(disks...))), key) {
+			t.Fatalf("with %v the key is another", disks)
+		}
+	}
+	for _, gone := range []string{"disk one", "disk two", "disk three"} {
+		if !open(t, path, on(gone)).State().Locked {
+			t.Errorf("%s still opens the key", gone)
+		}
+	}
+}
+
+func TestASealThatFitsTheMachineIsLeftAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	withPassword(t, path, on("disk one", "disk two"))
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := open(t, path, on("disk two", "disk one")).SetPassword("", "open sesame"); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("a start wrote the file anew: %v", err)
+	}
+}
+
+func TestAKnownPasswordRenewsASealTheStartCouldNotWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	b := withPassword(t, path, on("disk one", "disk two"))
+	b.machine = []string{"disk two", "disk three"}
+	if err := b.SetPassword("", "open sesame"); err != nil {
+		t.Fatal(err)
+	}
+	if open(t, path, on("disk three")).State().Locked {
+		t.Error("the new disk does not open the key")
+	}
+}
+
+func TestTheKeyItselfOpensTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	key := keyOf(t, withPassword(t, path, on("server-one")))
+
+	b := open(t, path, on("server-two"))
+	if err := b.UnlockKey(bytes.Repeat([]byte{9}, KeySize)); !errors.Is(err, ErrWrong) {
+		t.Errorf("another key: %v", err)
+	}
+	if !b.State().Locked {
+		t.Fatal("another key opened the file")
+	}
+	if err := b.UnlockKey(key); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(keyOf(t, b), key) {
+		t.Error("the key is another")
+	}
+	if err := b.UnlockKey(bytes.Repeat([]byte{9}, KeySize)); !errors.Is(err, ErrWrong) {
+		t.Errorf("another key in an open box: %v", err)
+	}
+	if open(t, path, on("server-two")).State().Locked {
+		t.Error("the machine does not open the key after a restart")
+	}
+}
+
+func TestAFileThatCannotTellTheKeyStaysLocked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	b := withPassword(t, path, on("server-one"))
+	key := keyOf(t, b)
+	older := b.file
+	older.Check, older.SealedTo = nil, nil
+	if err := write(path, older); err != nil {
+		t.Fatal(err)
+	}
+	moved := open(t, path, on("server-two"))
+	if err := moved.UnlockKey(key); !errors.Is(err, ErrLocked) || !moved.State().Locked {
+		t.Errorf("err = %v", err)
+	}
+	open(t, path, on("server-one"))
+	if err := open(t, path, on("server-two")).UnlockKey(key); err != nil {
+		t.Errorf("after a start on the machine it belongs to: %v", err)
+	}
+}

@@ -10,7 +10,9 @@
 package sealedkey
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/junkerderprovinz/parleyport/kit/internal/rename"
 )
 
 // KeySize is the length of an app's key in bytes.
@@ -92,6 +96,12 @@ type file struct {
 	Machine   *seal           `json:"machine,omitempty"`
 	Passwords map[string]seal `json:"passwords,omitempty"`
 	Codes     *seal           `json:"codes,omitempty"`
+	// Check tells the right key from another one.
+	Check []byte `json:"check,omitempty"`
+	// SealedTo tells whether Machine still fits the identifiers of the
+	// machine. The key goes into it, so it says nothing about them to
+	// anybody else.
+	SealedTo []byte `json:"sealedTo,omitempty"`
 }
 
 // Open reads the key's file, or makes it with a new key. A box the machine
@@ -129,7 +139,31 @@ func Open(o Options) (*Box, error) {
 	if b.file.Machine != nil {
 		b.key, _ = b.file.Machine.open("machine", b.machine...)
 	}
+	if b.key != nil {
+		// The key is open either way, and the next start or password tries
+		// again.
+		_ = b.renew()
+	}
 	return b, nil
+}
+
+// renew seals the key to the machine as it is, so replacing its disks one
+// after the other never locks it.
+func (b *Box) renew() error {
+	if !b.seals(b.file) || hmac.Equal(b.file.SealedTo, b.sealedTo()) {
+		return nil
+	}
+	return b.change(func(*file) error { return nil })
+}
+
+func (b *Box) sealedTo() []byte {
+	return mac(b.key, "machine|"+strings.Join(slices.Sorted(slices.Values(b.machine)), "|"))
+}
+
+func mac(key []byte, text string) []byte {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte("sealedkey|" + text))
+	return h.Sum(nil)
 }
 
 func (b *Box) create(adopt []byte) error {
@@ -212,6 +246,28 @@ func (b *Box) Unlock(secret string) error {
 	return ErrWrong
 }
 
+// UnlockKey opens the box with the key itself, for somebody who kept a copy of
+// it, and seals it to this machine. Another key is ErrWrong. A file as
+// ParleyPort 1.5.9 wrote it cannot tell, which is ErrLocked, until its machine
+// or a password has opened it once.
+func (b *Box) UnlockKey(key []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.key != nil:
+		if !hmac.Equal(b.key, key) {
+			return ErrWrong
+		}
+		return nil
+	case b.file.Check == nil:
+		return ErrLocked
+	case len(key) != KeySize || !hmac.Equal(b.file.Check, mac(key, "check")):
+		return ErrWrong
+	}
+	b.key = slices.Clone(key)
+	return b.keep(func(*file) error { return nil })
+}
+
 // keep writes what Unlock changed, and locks the key again where that fails.
 func (b *Box) keep(edit func(*file) error) error {
 	err := b.change(edit)
@@ -223,7 +279,7 @@ func (b *Box) keep(edit func(*file) error) error {
 
 // SetPassword seals the key with the password of account as well. An app calls
 // it with every password somebody sets or signs in with, since it keeps no
-// password itself. One the key already opens with changes nothing.
+// password itself. One the key already opens with changes no password.
 func (b *Box) SetPassword(account, password string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -233,7 +289,7 @@ func (b *Box) SetPassword(account, password string) error {
 	label := passwordLabel(account)
 	if s, ok := b.file.Passwords[account]; ok {
 		if _, at := s.open(label, password); at >= 0 {
-			return nil
+			return b.renew()
 		}
 	}
 	return b.change(func(f *file) error {
@@ -305,7 +361,8 @@ func (b *Box) change(edit func(*file) error) error {
 	if err := edit(&next); err != nil {
 		return err
 	}
-	next.Key, next.Machine = nil, nil
+	next.Key, next.Machine, next.SealedTo = nil, nil, nil
+	next.Check = mac(b.key, "check")
 	if !b.seals(next) {
 		next.Key = b.key
 	} else {
@@ -313,7 +370,7 @@ func (b *Box) change(edit func(*file) error) error {
 		if err != nil {
 			return err
 		}
-		next.Machine = s
+		next.Machine, next.SealedTo = s, b.sealedTo()
 	}
 	if err := write(b.path, next); err != nil {
 		return err
@@ -341,7 +398,7 @@ func write(path string, f file) error {
 		err = closed
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+		err = rename.File(tmp.Name(), path)
 	}
 	if err != nil {
 		return fmt.Errorf("sealedkey: %w", err)
