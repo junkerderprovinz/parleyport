@@ -247,9 +247,9 @@ func (b *Box) Unlock(secret string) error {
 }
 
 // UnlockKey opens the box with the key itself, for somebody who kept a copy of
-// it, and seals it to this machine. Another key is ErrWrong. A file as
-// ParleyPort 1.5.9 wrote it cannot tell, which is ErrLocked, until its machine
-// or a password has opened it once.
+// it, and seals it to this machine. Another key is ErrWrong. A file without a
+// check value cannot tell, which is ErrLocked, until its machine or a password
+// has opened it once.
 func (b *Box) UnlockKey(key []byte) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
