@@ -333,6 +333,19 @@ func TestAProberIsProbedBackOnlyOnANearbyAddress(t *testing.T) {
 	waitFor(t, "bravo to probe alpha back on its port", func() bool { m, _ := memberOf(b.g, a.id); return m.Direct })
 }
 
+func TestAnInstanceThatReachesItselfDoesNotProbeItselfBack(t *testing.T) {
+	la := lan.New(lan.Config{})
+	t.Cleanup(func() { _ = la.Close() })
+	a := open(t, "alpha", setup{lan: la})
+	if _, err := a.g.probe(t.Context(), a.srv.URL); err == nil {
+		t.Fatal("alpha took its own address for another instance")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := a.direct.Load(); n != 1 {
+		t.Errorf("one probe of its own address made %d calls, want 1", n)
+	}
+}
+
 func TestAProbeOnlyReachesTheHello(t *testing.T) {
 	a, b := onOneNetwork(t, setup{})
 	req, _, _, err := a.g.newDirectRequest(context.Background(), b.srv.URL, probeTarget, relay.ProxyCall{Method: http.MethodGet, Path: "/api/whoami"})

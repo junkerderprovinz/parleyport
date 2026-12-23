@@ -92,6 +92,8 @@ type node struct {
 	removed atomic.Int32
 	// current is the group that answers at srv.
 	current atomic.Pointer[Group]
+	// direct counts the direct calls that arrived.
+	direct atomic.Int64
 }
 
 type setup struct {
@@ -140,6 +142,7 @@ func open(t *testing.T, name string, s setup) *node {
 	}
 	n.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g := n.current.Load(); g != nil && r.URL.Path == DirectPath {
+			n.direct.Add(1)
 			g.DirectHandler().ServeHTTP(w, r)
 			return
 		}

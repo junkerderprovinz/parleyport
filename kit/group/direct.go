@@ -854,10 +854,12 @@ func (g *Group) probe(ctx context.Context, base string) (hello, error) {
 
 // probeBack probes a prober at the address it named, if that address is
 // nearby. Only a member not yet reachable is probed back, so two instances
-// stop after one round instead of probing each other for ever.
+// stop after one round instead of probing each other for ever. A sweep of a
+// machine with a second address finds this instance itself, which is never
+// recorded as reachable and would go on without end.
 func (g *Group) probeBack(call relay.ProxyCall) {
 	var in probeIntro
-	if call.Kind != member.KindInstance || !claimFits(call.From, call.Kind, call.Key) || json.Unmarshal(call.Body, &in) != nil {
+	if call.From == g.self || call.Kind != member.KindInstance || !claimFits(call.From, call.Kind, call.Key) || json.Unmarshal(call.Body, &in) != nil {
 		return
 	}
 	base, ok := g.nearby(in.URL)
