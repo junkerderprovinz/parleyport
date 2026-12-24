@@ -167,6 +167,9 @@ func (g *Group) callOnce(ctx context.Context, via *relay.Client, id, method, pat
 	var status int
 	var err error
 	for _, c := range relays {
+		if g.silent(path) {
+			return 0, nil, errSteppedOut
+		}
 		out, status, err = c.Proxy(ctx, id, method, path, body)
 		if err == nil || !nextRelay(ctx, method, err) {
 			break

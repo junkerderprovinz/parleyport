@@ -426,7 +426,8 @@ func (g *Group) admit(call relay.ProxyCall, source string, vouched, asked bool, 
 		if !rec.Approved && vouched {
 			rec.Approved, changed = true, true
 		}
-		if rec.Out != 0 && call.Sent > rec.Out {
+		// The word that it steps out can arrive a second time.
+		if rec.Out != 0 && call.Sent > rec.Out && call.Path != decisionPath {
 			rec.Out, rec.OutSig, rec.Back, changed = 0, nil, call.Sent, true
 		}
 		if changed {
@@ -650,14 +651,22 @@ func (g *Group) Leave() {
 }
 
 // StepOut tells every instance in reach that this one steps out of the group
-// for now. They keep its key and list it as out, and the first call it makes
-// afterwards brings it back. The others hear it from their rosters. Close
-// waits until it went out.
+// for now. They keep its key and list it as out. The others hear it from
+// their rosters. Close waits until it went out. This group makes no other
+// call anymore, and the first call of the next one opened on its store brings
+// the instance back.
 func (g *Group) StepOut() {
+	g.steppedOut.Store(true)
 	at := time.Now().Unix()
 	sig := g.identity.Sign(g.outMessage(g.self, at))
 	g.passOn(decision{Op: opOut, ID: g.self, At: at, Sig: sig}, g.instancesOnline(""))
 }
+
+var errSteppedOut = errors.New("group: this instance stepped out of the group")
+
+// silent reports whether a call for path stays here because this instance
+// stepped out.
+func (g *Group) silent(path string) bool { return g.steppedOut.Load() && path != decisionPath }
 
 // outMessage is what member id signs when it steps out at the Unix time at.
 func (g *Group) outMessage(id string, at int64) []byte {

@@ -344,6 +344,9 @@ type Group struct {
 	// left is set once this instance left the group. The members turn it
 	// away as one taken out from then on, and that refusal is no removal.
 	left atomic.Bool
+	// steppedOut is set once this instance stepped out. Any other call than
+	// its word of that would bring it back.
+	steppedOut atomic.Bool
 
 	mu     sync.Mutex
 	st     state

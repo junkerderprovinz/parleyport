@@ -657,6 +657,14 @@ func (g *Group) sealTo(target string) age.Recipient {
 	return g.recipients.For(target)
 }
 
+// sealCall seals and signs one direct call to target.
+func (g *Group) sealCall(id, target string, call relay.ProxyCall) ([]byte, error) {
+	if g.silent(call.Path) {
+		return nil, errSteppedOut
+	}
+	return relay.SealSignedCall(g.frameKey, g.sealTo(target), g.signing, &g.identity, id, target, call)
+}
+
 // newDirectRequest seals and signs call for target and wraps it in the request
 // to its direct address base.
 func (g *Group) newDirectRequest(ctx context.Context, base, target string, call relay.ProxyCall) (*http.Request, []byte, string, error) {
@@ -664,7 +672,7 @@ func (g *Group) newDirectRequest(ctx context.Context, base, target string, call 
 	if err != nil {
 		return nil, nil, "", err
 	}
-	sealed, err := relay.SealSignedCall(g.frameKey, g.sealTo(target), g.signing, &g.identity, id, target, call)
+	sealed, err := g.sealCall(id, target, call)
 	if err != nil {
 		return nil, nil, "", err
 	}

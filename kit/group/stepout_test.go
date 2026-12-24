@@ -1,6 +1,7 @@
 package group
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"testing"
@@ -140,5 +141,37 @@ func TestAnOlderRosterDoesNotPutAMemberThatCameBackOutAgain(t *testing.T) {
 	a.g.merge(stale)
 	if m, _ := memberOf(a.g, b.id); m.Out {
 		t.Error("alpha lists bravo out again after an older roster said it stepped out")
+	}
+}
+
+func TestAMemberStaysOutWhenItsWordOfSteppingOutArrivesTwice(t *testing.T) {
+	n := onRelay(t, "alpha", "bravo")
+	a, b := n[0], n[1]
+	meet(t, a, b)
+	at := time.Now().Unix()
+	body, err := json.Marshal(decision{Op: opOut, ID: b.id, At: at, Sig: b.g.identity.Sign(b.g.outMessage(b.id, at))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = call(t, b, a, http.MethodPost, decisionPath, body)
+	time.Sleep(time.Until(time.Unix(at+1, 0)))
+	_, _, _ = call(t, b, a, http.MethodPost, decisionPath, body)
+	if m, _ := memberOf(a.g, b.id); !m.Out {
+		t.Errorf("alpha lists bravo as %+v after hearing twice that it stepped out, want it out", m)
+	}
+}
+
+func TestAMemberThatStepsOutCallsNobodyAnymore(t *testing.T) {
+	n := onRelay(t, "alpha", "bravo")
+	a, b := n[0], n[1]
+	meet(t, a, b)
+	b.g.StepOut()
+	waitFor(t, "alpha to list bravo out", func() bool { m, _ := memberOf(a.g, b.id); return m.Out })
+	time.Sleep(time.Second)
+	if status, body, err := call(t, b, a, http.MethodGet, "/api/whoami", nil); err == nil {
+		t.Errorf("alpha answered bravo %d %s after it stepped out, want no call to go out", status, body)
+	}
+	if m, _ := memberOf(a.g, b.id); !m.Out {
+		t.Errorf("alpha lists bravo as %+v, want it still out", m)
 	}
 }
