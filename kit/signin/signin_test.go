@@ -137,6 +137,19 @@ func TestEverySignInGetsANewSession(t *testing.T) {
 	}
 }
 
+func TestSigningOutEverywhereElseKeepsWhenThisBrowserSignedIn(t *testing.T) {
+	a := newApp(t)
+	b := a.owner()
+	a.clock.Add(time.Hour)
+	if b.api("GET", "me", nil).json(t)["fresh"] != false {
+		t.Fatal("a sign-in an hour old counts as fresh")
+	}
+	want(t, b.api("DELETE", "me/sessions", nil), 200, "")
+	if b.api("GET", "me", nil).json(t)["fresh"] != false {
+		t.Fatal("signing out everywhere else made an hour old sign-in fresh")
+	}
+}
+
 func TestSessionsEndAfterAWeekUnusedOrAMonthInAll(t *testing.T) {
 	a := newApp(t)
 	b := a.owner()

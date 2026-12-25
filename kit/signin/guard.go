@@ -241,14 +241,14 @@ func sessionOf(acc *account, via Via, service string) session {
 }
 
 // reissue is the session that takes over from f's after an epoch of acc
-// the visitor caused. It ends when the old one would have and keeps when
-// the sign-in service last confirmed it, so a password change cannot stretch
-// either. The caller holds mu.
+// the visitor caused. It keeps when the old one ends, when the visitor
+// signed in and when the sign-in service last confirmed it, so a new epoch
+// stretches none of them. The caller holds mu.
 func (a *Auth) reissue(r *http.Request, f *found, acc *account) session {
 	s := sessionOf(acc, f.v.Via, f.v.Service)
 	old := new(session)
 	if a.load(r.Context(), kindSession, f.v.session, old) == nil {
-		s.Expires, s.Checked = old.Expires, old.Checked
+		s.Expires, s.SignedAt, s.Checked = old.Expires, old.SignedAt, old.Checked
 	}
 	return s
 }
