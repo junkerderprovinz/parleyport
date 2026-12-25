@@ -101,7 +101,7 @@ func TestAResetCodeCountsOnceAndForTenMinutes(t *testing.T) {
 	want(t, a.browser().api("POST", "reset", map[string]string{"code": late, "password": "another new password"}), 401, "resetRefused")
 }
 
-func TestWrongResetCodesWaitForAll(t *testing.T) {
+func TestWrongResetCodesMakeTheirAddressWait(t *testing.T) {
 	log := &logBuffer{}
 	a := newApp(t, withLog(log))
 	a.owner()
@@ -126,4 +126,28 @@ func TestTheResetCodeGoesToTheLogAtMostOnceAMinute(t *testing.T) {
 	if n := len(log.codes()); n != 2 {
 		t.Fatalf("%d codes in the log after a minute", n)
 	}
+}
+
+func TestWrongResetCodesFromOneAddressLeaveTheOthersAlone(t *testing.T) {
+	log := &logBuffer{}
+	a := newApp(t, withLog(log))
+	a.owner()
+	code := resetCode(t, a, log)
+	stranger := a.browser()
+	guess := map[string]string{"code": "AAAA-AAAA-AAAA", "password": "a brand new password"}
+	for range 5 {
+		stranger.from("203.0.113.7", "POST", "/api/signin/v1/reset", guess)
+	}
+	want(t, stranger.from("203.0.113.7", "POST", "/api/signin/v1/reset", guess), 429, "throttled")
+	want(t, a.browser().api("POST", "reset", map[string]string{"code": code, "password": "a brand new password"}), 200, "")
+}
+
+func TestAskingForAnotherResetCodeKeepsTheFirstOne(t *testing.T) {
+	log := &logBuffer{}
+	a := newApp(t, withLog(log))
+	a.owner()
+	first := resetCode(t, a, log)
+	a.clock.Add(2 * time.Minute)
+	resetCode(t, a, log)
+	want(t, a.browser().api("POST", "reset", map[string]string{"code": first, "password": "a brand new password"}), 200, "")
 }

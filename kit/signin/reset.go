@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,10 +19,33 @@ const (
 	resetQuiet    = time.Minute
 )
 
+// resetState holds every reset code still valid. A new code joins the
+// others instead of replacing them, so a stranger who asks for one cannot
+// void the code the owner is reading off the log.
 type resetState struct {
+	codes   []resetCode
+	printed time.Time
+}
+
+type resetCode struct {
 	digest  string
 	expires time.Time
-	printed time.Time
+}
+
+// validReset reports whether code is one of the reset codes valid at now.
+// The caller holds mu.
+func (a *Auth) validReset(code string, now time.Time) bool {
+	if len(code) != resetLen {
+		return false
+	}
+	digest := a.macHex("reset", code)
+	good := false
+	for _, c := range a.reset.codes {
+		if now.Before(c.expires) && equal(digest, c.digest) {
+			good = true
+		}
+	}
+	return good
 }
 
 func (a *Auth) postResetCode(w http.ResponseWriter, _ *http.Request, _ *found) {
@@ -36,7 +60,7 @@ func (a *Auth) postResetCode(w http.ResponseWriter, _ *http.Request, _ *found) {
 	now := a.now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if now.Before(a.reset.expires) && now.Sub(a.reset.printed) < resetQuiet {
+	if now.Sub(a.reset.printed) < resetQuiet {
 		ok(w, nil)
 		return
 	}
@@ -46,7 +70,9 @@ func (a *Auth) postResetCode(w http.ResponseWriter, _ *http.Request, _ *found) {
 		b[i] = resetAlphabet[b[i]%32]
 	}
 	code := string(b)
-	a.reset = resetState{digest: a.macHex("reset", code), expires: now.Add(resetLife), printed: now}
+	a.reset.codes = slices.DeleteFunc(a.reset.codes, func(c resetCode) bool { return !now.Before(c.expires) })
+	a.reset.codes = append(a.reset.codes, resetCode{digest: a.macHex("reset", code), expires: now.Add(resetLife)})
+	a.reset.printed = now
 	a.log.Warn("signin: someone asked to reset the password, the code is valid for 10 minutes",
 		"code", code[:4]+"-"+code[4:8]+"-"+code[8:])
 	ok(w, nil)
@@ -67,16 +93,20 @@ func (a *Auth) postReset(w http.ResponseWriter, r *http.Request, f *found) {
 	}
 	ctx := r.Context()
 	now := a.now()
-	if wait := a.limits.wait(perReset, "reset", now); wait > 0 {
+	key := addressKey(a.client(r))
+	if key != "" {
+		key = "reset:" + key
+	}
+	if wait := a.limits.wait(perReset, key, now); wait > 0 {
 		throttled(w, wait)
 		return
 	}
 	code := strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(in.Code))
 	a.mu.Lock()
-	good := len(code) == resetLen && now.Before(a.reset.expires) && equal(a.macHex("reset", code), a.reset.digest)
+	good := a.validReset(code, now)
 	a.mu.Unlock()
 	if !good {
-		a.limits.fail(perReset, "reset", now)
+		a.limits.fail(perReset, key, now)
 		a.note(ctx, r, Entry{Result: "resetRefused"})
 		fail(w, http.StatusUnauthorized, "resetRefused")
 		return
@@ -88,7 +118,7 @@ func (a *Auth) postReset(w http.ResponseWriter, r *http.Request, f *found) {
 	}
 
 	a.mu.Lock()
-	if !equal(a.macHex("reset", code), a.reset.digest) {
+	if !a.validReset(code, now) {
 		a.mu.Unlock()
 		fail(w, http.StatusUnauthorized, "resetRefused")
 		return
