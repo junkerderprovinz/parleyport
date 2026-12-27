@@ -86,13 +86,15 @@ If it has earned a place on your server or computer, toss a coin to your knight:
 Its address shows a short page that says what it is, and that is all of ParleyPort a browser sees. The rest is the relay setting in your apps and the container's log.
 
 <p align="center">
-  <img src=".github/assets/screenshots/parleyport-1.png" alt="An app's relay settings with Own relay selected and the address of a ParleyPort relay filled in" width="100%">
-  <br><em>An app's relay card pointing at your own ParleyPort</em>
+  <img src=".github/assets/screenshots/parleyport-1.png" alt="An app's relay settings with Own relay selected and the address of a ParleyPort relay filled in" width="100%"><br>
+  An app's relay settings point at your own ParleyPort.
 </p>
 
+<br><br>
+
 <p align="center">
-  <img src=".github/assets/screenshots/parleyport-2.png" alt="A terminal showing the log of the ParleyPort container: the start banner and the line that it is listening on port 8760" width="100%">
-  <br><em>The container's log after a start: ready and listening</em>
+  <img src=".github/assets/screenshots/parleyport-2.png" alt="A terminal showing the log of the ParleyPort container: the start banner and the line that it is listening on port 8760" width="100%"><br>
+  After a start, the container's log says that it is ready and listening.
 </p>
 
 <br>
