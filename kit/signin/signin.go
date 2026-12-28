@@ -170,7 +170,8 @@ type Hooks struct {
 	SignedIn func(ctx context.Context, v Visitor, groups []string)
 	// Password runs with every password that somebody sets for account or
 	// signs in with, once it counts, for an app that locks its key with it
-	// as well. The package keeps no password itself.
+	// as well. It runs for one password at a time, and not for one that was
+	// replaced meanwhile. The package keeps no password itself.
 	Password func(ctx context.Context, account, password string)
 	// Admit runs whenever a sign-in service lets someone through, also on a
 	// silent renewal, so the app decides who comes in. An error turns them
@@ -240,6 +241,8 @@ type Auth struct {
 	// mu covers every read, decide and write, so a reset cannot cross a
 	// sign-in and two first passwords cannot both win.
 	mu sync.Mutex
+	// hearing lets Hooks.Password take one password at a time.
+	hearing sync.Mutex
 	// noPassword is whether no account has a password, which opens the app
 	// unless Config.Closed keeps it closed.
 	noPassword atomic.Bool

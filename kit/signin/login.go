@@ -114,7 +114,7 @@ func (a *Auth) postLogin(w http.ResponseWriter, r *http.Request, f *found) {
 	if acc.Password == "" || !password.Current(acc.Password) {
 		a.rehash(ctx, acc, in.Password)
 	}
-	a.heardPassword(ctx, acc.ID, in.Password)
+	a.heardPassword(ctx, acc, in.Password)
 	if acc.twoFactor() {
 		raw := token.Random(32)
 		a.steps.put(a.macHex("step", raw), step{account: acc.ID, epoch: acc.Epoch, expires: now.Add(stepLife)}, now)
@@ -258,9 +258,24 @@ func (a *Auth) signedIn(w http.ResponseWriter, r *http.Request, f *found, id str
 	ok(w, map[string]any{"visitor": v})
 }
 
-func (a *Auth) heardPassword(ctx context.Context, account, password string) {
-	if a.cfg.Hooks.Password != nil {
-		a.cfg.Hooks.Password(ctx, account, password)
+// heardPassword tells the app pw, the password of was, unless another one
+// took its place since. A sign-in that crossed a change would otherwise have
+// the app lock its key with the old one.
+func (a *Auth) heardPassword(ctx context.Context, was *account, pw string) {
+	if a.cfg.Hooks.Password == nil {
+		return
+	}
+	a.hearing.Lock()
+	defer a.hearing.Unlock()
+	a.mu.Lock()
+	acc, err := a.account(context.WithoutCancel(ctx), was.ID)
+	a.mu.Unlock()
+	if err != nil {
+		a.log.Warn("signin: telling the app a password", "err", err)
+		return
+	}
+	if acc.Password == was.Password && acc.LegacyPassword == was.LegacyPassword {
+		a.cfg.Hooks.Password(ctx, was.ID, pw)
 	}
 }
 
@@ -341,6 +356,7 @@ func (a *Auth) hashing(ctx context.Context) (func(), error) {
 // rehash writes pw in the kit's current form after a sign-in with an older
 // one, as long as the hash it was checked against is still the one stored.
 // Otherwise a sign-in that crossed a reset could bring the old password back.
+// was takes the new form once it is written.
 func (a *Auth) rehash(ctx context.Context, was *account, pw string) {
 	if was.pinned {
 		return
@@ -360,7 +376,9 @@ func (a *Auth) rehash(ctx context.Context, was *account, pw string) {
 	acc.Password, acc.LegacyPassword = h, ""
 	if err := a.cfg.Store.Apply(ctx, a.doc(kindAccount, id, acc)); err != nil {
 		a.log.Warn("signin: hashing a password anew", "err", err)
+		return
 	}
+	was.Password, was.LegacyPassword = h, ""
 }
 
 func (a *Auth) hashPassword(pw string) (string, error) {

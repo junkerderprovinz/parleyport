@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/junkerderprovinz/parleyport/kit/signin"
 )
@@ -122,5 +124,86 @@ func TestTheAppHearsEveryPasswordThatCounts(t *testing.T) {
 	defer mu.Unlock()
 	if want := []string{me + " " + ownerPassword, anna + " password of anna", anna + " password of anna", me + " second", me + " third"}; !slices.Equal(heard, want) {
 		t.Errorf("heard %q, want %q", heard, want)
+	}
+}
+
+// lastHeard keeps the password the app took last, once taking it is done.
+type lastHeard struct {
+	mu       sync.Mutex
+	password string
+}
+
+func (l *lastHeard) set(password string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.password = password
+}
+
+func (l *lastHeard) get() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.password
+}
+
+func TestASignInStillBeingHeardGivesWayToAPasswordChange(t *testing.T) {
+	var last lastHeard
+	var hold atomic.Bool
+	hearing, release := make(chan struct{}), make(chan struct{})
+	a := newApp(t, func(c *signin.Config) {
+		c.Hooks.Password = func(_ context.Context, _, password string) {
+			if hold.CompareAndSwap(true, false) {
+				close(hearing)
+				<-release
+			}
+			last.set(password)
+		}
+	})
+	owner, other := a.owner(), a.browser()
+	hold.Store(true)
+	var wg sync.WaitGroup
+	wg.Go(func() { other.api("POST", "login", map[string]string{"password": ownerPassword}) })
+	<-hearing
+	changed := make(chan struct{})
+	wg.Go(func() {
+		defer close(changed)
+		owner.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": "second"})
+	})
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	wg.Wait()
+	if got := last.get(); got != "second" {
+		t.Errorf("the app holds %q, want the password in force", got)
+	}
+}
+
+func TestASignInCheckedBeforeAPasswordChangeIsNotHeardAfterIt(t *testing.T) {
+	var last lastHeard
+	var hold atomic.Bool
+	checked, release := make(chan struct{}), make(chan struct{})
+	old := &oldApp{}
+	a := newApp(t, old.option(oldOwner()), func(c *signin.Config) {
+		c.Hooks.Password = func(_ context.Context, _, password string) { last.set(password) }
+		c.Legacy.Password = func(_ context.Context, hash, password string) (bool, error) {
+			if hold.CompareAndSwap(true, false) {
+				close(checked)
+				<-release
+			}
+			return hash == "old:"+password, nil
+		}
+	})
+	early, late := a.browser(), a.browser()
+	hold.Store(true)
+	var wg sync.WaitGroup
+	wg.Go(func() { early.api("POST", "login", map[string]string{"password": ownerPassword}) })
+	<-checked
+	want(t, late.api("POST", "login", map[string]string{"password": ownerPassword}), 200, "")
+	want(t, late.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": "second"}), 200, "")
+	close(release)
+	wg.Wait()
+	if got := last.get(); got != "second" {
+		t.Errorf("the app holds %q, want the password in force", got)
 	}
 }

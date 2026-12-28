@@ -212,9 +212,10 @@ func (a *Auth) SetPassword(r *http.Request, id, password string) error {
 		return err
 	}
 	ctx := r.Context()
+	var acc *account
 	err = a.Mint(r, func() error {
-		acc, err := a.otherAccount(ctx, f, id)
-		if err != nil {
+		var err error
+		if acc, err = a.otherAccount(ctx, f, id); err != nil {
 			return err
 		}
 		if !acc.hasPassword() {
@@ -226,7 +227,7 @@ func (a *Auth) SetPassword(r *http.Request, id, password string) error {
 	})
 	if err == nil {
 		a.runEndings(ctx)
-		a.heardPassword(ctx, id, password)
+		a.heardPassword(ctx, acc, password)
 	}
 	return err
 }
