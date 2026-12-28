@@ -34,7 +34,7 @@ func (g *Group) Roster() Roster {
 	for id, rec := range g.st.Members {
 		r.Members = append(r.Members, Member{
 			ID: id, Kind: rec.Kind, Name: rec.Name, Deployment: rec.Deployment, Address: rec.Address,
-			Key: bytes.Clone(rec.Key), State: rec.state(), LastSeen: later(rec.Seen, rec.Used),
+			Key: bytes.Clone(rec.Key), State: rec.state(), LastSeen: later(rec.Seen, rec.Used), vouched: rec.Vouched,
 		})
 	}
 	sortMembers(r.Members)
@@ -143,7 +143,7 @@ func (g *Group) takeLocked(m Member, now time.Time) bool {
 		if used.IsZero() {
 			used = now
 		}
-		rec = record{Kind: m.Kind, Key: bytes.Clone(m.Key), Approved: approved, Used: used, Seen: seen, Pinned: now}
+		rec = record{Kind: m.Kind, Key: bytes.Clone(m.Key), Approved: approved, Vouched: m.vouched, Used: used, Seen: seen, Pinned: now}
 		rec.describe(m, true)
 		if st.Members == nil {
 			st.Members = map[string]record{}
@@ -158,7 +158,7 @@ func (g *Group) takeLocked(m Member, now time.Time) bool {
 	if approved && !rec.Approved {
 		// Approving counts as use, so a key approved and passed on is not
 		// taken for idle before the device first calls.
-		rec.Approved, rec.Used, changed = true, now, true
+		rec.Approved, rec.Vouched, rec.Used, changed = true, m.vouched, now, true
 	}
 	newer := seen.After(later(rec.Seen, rec.Used))
 	if newer {
@@ -314,6 +314,7 @@ type rosterMember struct {
 	Name       string      `json:"name,omitempty"`
 	Deployment string      `json:"deployment,omitempty"`
 	Seen       time.Time   `json:"seen,omitzero"`
+	Vouched    bool        `json:"vouched,omitempty"`
 }
 
 func (g *Group) roster() roster {
@@ -323,7 +324,7 @@ func (g *Group) roster() roster {
 	for id, rec := range g.st.Members {
 		if rec.Approved {
 			r.Members = append(r.Members, rosterMember{ID: id, Kind: rec.Kind, Key: bytes.Clone(rec.Key),
-				Name: rec.Name, Deployment: rec.Deployment, Seen: later(rec.Seen, rec.Used)})
+				Name: rec.Name, Deployment: rec.Deployment, Seen: later(rec.Seen, rec.Used), Vouched: rec.Vouched})
 		}
 		if rec.Out != 0 {
 			if r.Out == nil {
@@ -360,8 +361,11 @@ func (g *Group) merge(r roster) {
 		if i >= maxPinned {
 			break
 		}
+		if g.vouchedElsewhere(m.Vouched, m.ID, m.Key) {
+			continue
+		}
 		in.Members = append(in.Members, Member{ID: m.ID, Kind: m.Kind, Key: m.Key, State: StateApproved,
-			Name: m.Name, Deployment: m.Deployment, LastSeen: m.Seen})
+			Name: m.Name, Deployment: m.Deployment, LastSeen: m.Seen, vouched: m.Vouched})
 	}
 	_ = g.Import(in)
 }

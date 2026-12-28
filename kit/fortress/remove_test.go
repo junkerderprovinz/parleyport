@@ -1,12 +1,14 @@
 package fortress
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/junkerderprovinz/parleyport/kit/group"
 	"github.com/junkerderprovinz/parleyport/kit/member"
+	"github.com/junkerderprovinz/parleyport/kit/relay"
 )
 
 func TestARemovedMemberCanDoNothing(t *testing.T) {
@@ -161,4 +163,47 @@ func TestARemovalInThePairingClosesTheFortressToNewKeys(t *testing.T) {
 	waitFor(t, "alpha-3 to hear of the removal", func() bool { return !c.f.removedSince(time.Time{}).IsZero() })
 	back := open(t, "alpha", "alpha-4", setup{relay: url})
 	waitFor(t, "alpha-3 to turn a new key away", func() bool { return waitsForNewPhrase(t, back, c) })
+}
+
+func TestAKeyThatCameAfterALateRemovalLeavesBothGroups(t *testing.T) {
+	url := relayServer(t)
+	a := open(t, "alpha", "alpha-1", setup{relay: url})
+	time.Sleep(10 * time.Millisecond)
+	removed := time.Now()
+	back := open(t, "alpha", "alpha-3", setup{relay: url})
+	byHand, err := OpenPairing(config(t, &node{name: "alpha-4", app: "alpha", store: &memStore{}, pairStore: &memStore{}}, setup{relay: url}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = byHand.Close() })
+	byHandID := identity(t, "alpha-4").ID()
+	waitFor(t, "alpha-4 to ask", func() bool { m, _ := pairedWith(a.f.Pairing(), byHandID); return m.State != "" })
+	if err := a.f.Pairing().Approve(byHandID); err != nil {
+		t.Fatal(err)
+	}
+	meet(t, a, back)
+	served := func(g *group.Group) bool {
+		status, _, err := g.Call(ctx(t), a.id, http.MethodGet, "/api/whoami", nil)
+		// alpha-4 has not approved alpha-1, which serves it all the same.
+		var untrusted *relay.UntrustedAnswer
+		if errors.As(err, &untrusted) {
+			status = untrusted.Status
+		}
+		return status == http.StatusOK
+	}
+	waitFor(t, "alpha-3 in the pairing", func() bool { return served(back.f.Pairing()) })
+
+	gone := identity(t, "alpha-2").ID()
+	if err := a.f.group.Import(group.Roster{Removed: map[string]time.Time{gone: removed}}); err != nil {
+		t.Fatal(err)
+	}
+	if !waitsForNewPhrase(t, back, a) {
+		t.Error("the fortress keeps a key first met after the removal")
+	}
+	if served(back.f.Pairing()) {
+		t.Error("the pairing keeps a key first met after the removal")
+	}
+	if !served(byHand) {
+		t.Error("the pairing dropped a device approved by hand")
+	}
 }

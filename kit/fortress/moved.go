@@ -269,6 +269,9 @@ func (f *Fortress) shut(changed time.Time) {
 	f.mu.Unlock()
 	if g != nil {
 		g.CloseToNew(changed)
+		if f.pairing != nil {
+			f.pairing.ForgetVouched(changed)
+		}
 	}
 }
 

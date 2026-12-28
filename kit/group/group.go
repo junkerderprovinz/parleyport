@@ -254,6 +254,8 @@ type Member struct {
 	// group's phrase, zero for a member that came over from Previous and has
 	// not done so since.
 	Met time.Time
+
+	vouched bool
 }
 
 // Online reports whether m can be called now.
@@ -826,6 +828,34 @@ func (g *Group) close(since time.Time, keepKnown bool) {
 		}
 	}
 	g.mu.Unlock()
+	g.stir()
+}
+
+// ForgetVouched forgets every member first pinned here after since that only
+// Vouch let in and that it vouches for no more. A member approved by hand
+// stays, and nobody counts as taken out.
+func (g *Group) ForgetVouched(since time.Time) {
+	if g.vouch == nil {
+		return
+	}
+	late := map[string]record{}
+	g.mu.Lock()
+	for id, rec := range g.st.Members {
+		if rec.Vouched && rec.Pinned.After(since) {
+			late[id] = rec
+		}
+	}
+	g.mu.Unlock()
+	for id, rec := range late {
+		if g.vouch(id, rec.Key) {
+			continue
+		}
+		g.mu.Lock()
+		delete(g.st.Members, id)
+		g.dropLocked(id)
+		g.dirty = true
+		g.mu.Unlock()
+	}
 	g.stir()
 }
 

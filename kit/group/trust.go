@@ -86,6 +86,8 @@ type record struct {
 	Kind     member.Kind `json:"kind"`
 	Key      []byte      `json:"key"`
 	Approved bool        `json:"approved"`
+	// Vouched says that Config.Vouch alone got the member approved.
+	Vouched bool `json:"vouched,omitempty"`
 	// Used is when the key last signed a call here, Seen when the member was
 	// last reachable, each kept to within lastSeenStep.
 	Used       time.Time `json:"used"`
@@ -429,7 +431,7 @@ func (g *Group) admit(call relay.ProxyCall, source string, vouched, asked bool, 
 			rec.Used, changed = now, true
 		}
 		if !rec.Approved && vouched {
-			rec.Approved, changed = true, true
+			rec.Approved, rec.Vouched, changed = true, true, true
 		}
 		// The word that it steps out can arrive a second time.
 		if rec.Out != 0 && call.Sent > rec.Out && call.Path != decisionPath {
@@ -471,7 +473,7 @@ func (g *Group) admit(call relay.ProxyCall, source string, vouched, asked bool, 
 		return Caller{}, refuse(http.StatusTooManyRequests, "groupJoinsBusy", "too many new devices joined this group within the hour")
 	}
 	approved := g.byPhrase || vouched
-	if err := g.pinLocked(call.From, record{Kind: call.Kind, Key: bytes.Clone(call.Key), Approved: approved, Used: now, Met: now, Pinned: now}, idle); err != nil {
+	if err := g.pinLocked(call.From, record{Kind: call.Kind, Key: bytes.Clone(call.Key), Approved: approved, Vouched: vouched, Used: now, Met: now, Pinned: now}, idle); err != nil {
 		return Caller{}, refuse(http.StatusInternalServerError, "memberNotPinned", "this instance could not record the device's key")
 	}
 	g.replay.Admit(call)
@@ -569,7 +571,7 @@ func (g *Group) trustsAnswer(target string, key ed25519.PublicKey) bool {
 	}
 	changed := rec.meet(time.Now())
 	if !rec.Approved && vouched {
-		rec.Approved, changed = true, true
+		rec.Approved, rec.Vouched, changed = true, true, true
 	}
 	if changed {
 		g.st.Members[target] = rec
@@ -601,7 +603,7 @@ func (g *Group) pinAnswerLocked(id string, key []byte, vouched bool) (record, bo
 	if !g.limits.mayPin("", now) {
 		return record{}, false
 	}
-	rec := record{Kind: member.KindInstance, Key: bytes.Clone(key), Approved: g.byPhrase || vouched, Used: now, Met: now, Pinned: now}
+	rec := record{Kind: member.KindInstance, Key: bytes.Clone(key), Approved: g.byPhrase || vouched, Vouched: vouched, Used: now, Met: now, Pinned: now}
 	if g.pinLocked(id, rec, "") != nil {
 		return record{}, false
 	}
@@ -612,6 +614,10 @@ func (g *Group) pinAnswerLocked(id string, key []byte, vouched bool) (record, bo
 // the group that is reachable now. It approves the key pinned here when id
 // signed its first call.
 func (g *Group) Approve(id string) error {
+	g.mu.Lock()
+	asked := g.st.Members[id]
+	g.mu.Unlock()
+	vouched := g.vouched(id, asked.Kind, asked.Key)
 	g.mu.Lock()
 	if _, gone := g.st.Removed[id]; gone {
 		g.mu.Unlock()
@@ -628,16 +634,16 @@ func (g *Group) Approve(id string) error {
 	}
 	// Approving counts as use, so a key approved and passed on is not taken
 	// for idle before the device first calls.
-	rec.Approved, rec.Used = true, time.Now()
+	rec.Approved, rec.Vouched, rec.Used = true, vouched, time.Now()
 	g.st.Members[id] = rec
 	if err := g.saveLocked(); err != nil {
-		rec.Approved = false
+		rec.Approved, rec.Vouched = false, false
 		g.st.Members[id] = rec
 		g.mu.Unlock()
 		return err
 	}
 	g.mu.Unlock()
-	g.passOn(decision{Op: opApprove, ID: id, Kind: rec.Kind, Key: rec.Key}, g.instancesOnline(id))
+	g.passOn(decision{Op: opApprove, ID: id, Kind: rec.Kind, Key: rec.Key, Vouched: vouched}, g.instancesOnline(id))
 	// Greeted at once, it tells the relay it serves.
 	g.poke()
 	return nil
@@ -806,6 +812,8 @@ type decision struct {
 	ID   string      `json:"id"`
 	Kind member.Kind `json:"kind,omitempty"`
 	Key  []byte      `json:"key,omitempty"`
+	// Vouched says that only Vouch approved the member.
+	Vouched bool `json:"vouched,omitempty"`
 	// At and Sig are when a member left or stepped out and its own
 	// signature on it.
 	At  int64  `json:"at,omitempty"`
@@ -926,8 +934,18 @@ func (g *Group) decide(d decision, from string, now time.Time) {
 			_ = g.forget(d.ID, now)
 		}
 	case opApprove:
-		_ = g.Import(Roster{Members: []Member{{ID: d.ID, Kind: d.Kind, Key: d.Key, State: StateApproved}}})
+		if g.vouchedElsewhere(d.Vouched, d.ID, d.Key) {
+			return
+		}
+		_ = g.Import(Roster{Members: []Member{{ID: d.ID, Kind: d.Kind, Key: d.Key, State: StateApproved, vouched: d.Vouched}}})
 	}
+}
+
+// vouchedElsewhere reports whether another instance approved id only because
+// its own Vouch did, while this one's does not. Its word would bring a member
+// back that ForgetVouched dropped here.
+func (g *Group) vouchedElsewhere(vouched bool, id string, key ed25519.PublicKey) bool {
+	return vouched && g.vouch != nil && !g.vouch(id, key)
 }
 
 func (g *Group) heardRemoved() {

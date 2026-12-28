@@ -1009,7 +1009,8 @@ func (f *Fortress) ShutOut() bool { return f.group.ShutOut() }
 
 // closeIfRemoved takes nobody new into the fortress once a member was taken
 // out on the phrase it runs on, since that member still holds the phrase.
-// Only a new phrase opens it again.
+// Only a new phrase opens it again. Whoever came too late leaves the pairing
+// as well if only the fortress let it in there.
 func (f *Fortress) closeIfRemoved() {
 	f.mu.Lock()
 	g, start := f.group, f.book.Changed
@@ -1022,5 +1023,12 @@ func (f *Fortress) closeIfRemoved() {
 	}
 	if at := f.removedSince(start); !at.IsZero() {
 		g.TakeNoNew(at)
+		if f.pairing != nil {
+			f.pairing.ForgetVouched(at)
+		}
 	}
 }
+
+// Roster returns what this instance keeps of the fortress, for an app that
+// carries its removals into a group of its own.
+func (f *Fortress) Roster() group.Roster { return f.group.Roster() }
