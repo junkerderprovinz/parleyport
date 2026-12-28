@@ -95,8 +95,7 @@ func Moving(next http.Handler, keeper Keeper) http.Handler {
 		case r.URL.Path == moveKeyPath:
 			offered.serve(w, caller.ID)
 		default:
-			own, _ := offered.take(caller.ID)
-			takeSecret(w, r, own, keeper)
+			takeSecret(w, r, offered.take(caller.ID), keeper)
 		}
 	})
 }

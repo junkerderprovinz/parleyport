@@ -290,21 +290,25 @@ func (o *offers) serve(w http.ResponseWriter, from string) {
 	writeJSON(w, newPhraseAsk{Key: key.PublicKey().Bytes()})
 }
 
-// take returns the key given to member from, which opens one phrase.
-func (o *offers) take(from string) (*ecdh.PrivateKey, bool) {
+// take returns the key given to member from, which opens one phrase, or nil if
+// there is none or it ran out.
+func (o *offers) take(from string) *ecdh.PrivateKey {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	given, ok := o.by[from]
+	given := o.by[from]
 	delete(o.by, from)
-	return given.key, ok && !time.Now().After(given.until)
+	if time.Now().After(given.until) {
+		return nil
+	}
+	return given.key
 }
 
 // takePhrase opens the phrase member from sent, sealed for the key it was
 // offered, and takes it.
 func (f *Fortress) takePhrase(w http.ResponseWriter, r *http.Request, from string) {
-	own, ok := f.offered.take(from)
+	own := f.offered.take(from)
 	raw, err := io.ReadAll(r.Body)
-	if !ok || err != nil {
+	if own == nil || err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return
 	}

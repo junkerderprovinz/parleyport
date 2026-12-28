@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -357,5 +358,23 @@ func TestAMemberThatLeavesWhileItIsAskedHoldsUpNoNewcomer(t *testing.T) {
 	}
 	if took > askTimeout {
 		t.Errorf("letting a newcomer in took %s, longer than asking the members may", took)
+	}
+}
+
+func TestAnOfferedKeyOpensOnePhraseAndRunsOut(t *testing.T) {
+	var o offers
+	o.serve(httptest.NewRecorder(), "a")
+	if o.take("a") == nil {
+		t.Fatal("the key just offered is refused")
+	}
+	if o.take("a") != nil {
+		t.Error("an offered key opens a second phrase")
+	}
+	o.serve(httptest.NewRecorder(), "a")
+	late := o.by["a"]
+	late.until = time.Now().Add(-time.Second)
+	o.by["a"] = late
+	if o.take("a") != nil {
+		t.Error("a key that ran out still opens a phrase")
 	}
 }
