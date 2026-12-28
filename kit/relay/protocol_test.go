@@ -419,3 +419,16 @@ func TestAHelloIsReadAsTheAppWritesIt(t *testing.T) {
 		t.Fatal("the app's hello does not prove its id")
 	}
 }
+
+func TestClipNameDropsControlCharacters(t *testing.T) {
+	for name, want := range map[string]string{
+		"tower\n12:00:00  signed in":                "tower12:00:00  signed in",
+		"\x1b[31mred\x7f\u0085":                     "[31mred",
+		"Büro 2 🏠":                                  "Büro 2 🏠",
+		strings.Repeat("\t", MaxNameBytes) + "late": "late",
+	} {
+		if got := ClipName(name); got != want {
+			t.Errorf("ClipName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

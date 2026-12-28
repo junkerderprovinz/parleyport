@@ -915,6 +915,7 @@ func (f *Fortress) describe(ctx context.Context, id string, now time.Time) bool 
 		f.again(f.described, id, now.Add(retryAfter))
 		return false
 	}
+	a.App.Name, a.App.Version, a.Host = relay.ClipName(a.App.Name), relay.ClipName(a.App.Version), relay.ClipName(a.Host)
 	if a.Moved {
 		f.shut(a.Changed)
 		// Deferred before the unlock, so it runs after it, and a retry it

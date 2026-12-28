@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"filippo.io/age"
@@ -232,8 +233,16 @@ func listable(a Announce) bool {
 // limit for it.
 const MaxNameBytes = 200
 
-// ClipName cuts name to MaxNameBytes at a whole UTF-8 character.
+// ClipName drops the control characters of name, which would break the lines
+// of a log or a terminal it ends up in, and cuts it to MaxNameBytes at a whole
+// UTF-8 character.
 func ClipName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
 	if len(name) <= MaxNameBytes {
 		return name
 	}
