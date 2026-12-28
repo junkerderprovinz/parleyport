@@ -85,6 +85,7 @@ const (
 	permissionsPath = prefix + "permissions"
 	actPrefix       = prefix + "act/"
 	movePath        = prefix + "move"
+	moveKeyPath     = prefix + "move-key"
 	movedPath       = prefix + "moved"
 	phrasePath      = prefix + "phrase"
 	phraseKeyPath   = prefix + "phrase-key"
@@ -394,7 +395,7 @@ type Fortress struct {
 	catching, caught bool
 	// offered holds the one-off key each member that changes the phrase
 	// seals it for, until it sends it.
-	offered map[string]offer
+	offered offers
 	// opened is closed once group is set.
 	opened chan struct{}
 	// asking lets one round of asking the members run at a time.
@@ -481,7 +482,6 @@ func Open(cfg Config) (*Fortress, error) {
 		synced:    map[string]time.Time{},
 		greeted:   map[string]time.Time{},
 		watched:   map[string]time.Time{},
-		offered:   map[string]offer{},
 		opened:    make(chan struct{}),
 		asking:    make(chan struct{}, 1),
 		ctx:       ctx,
@@ -979,7 +979,7 @@ func (f *Fortress) serve(w http.ResponseWriter, r *http.Request) {
 	case path == uiCheckPath && r.Method == http.MethodPost:
 		f.checkUI(w, r, caller.ID)
 	case path == phraseKeyPath && r.Method == http.MethodPost && f.keeper != nil && len(f.secret) > 0:
-		f.offerPhraseKey(w, caller.ID)
+		f.offered.serve(w, caller.ID)
 	case path == phrasePath && r.Method == http.MethodPost && f.keeper != nil && len(f.secret) > 0:
 		f.takePhrase(w, r, caller.ID)
 	case len(path) > len(actPrefix) && path[:len(actPrefix)] == actPrefix && r.Method == http.MethodPost:

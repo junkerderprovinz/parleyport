@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/junkerderprovinz/parleyport/kit/group"
@@ -253,46 +254,61 @@ func newPhraseSeal(own *ecdh.PrivateKey, peer *ecdh.PublicKey, held []byte, from
 	return cipher.NewGCM(block)
 }
 
-// offer is the one-off key a member that changes the phrase seals the new
-// one for, and when it runs out.
+// offer is the one-off key a member that hands a phrase over seals it for,
+// and when it runs out.
 type offer struct {
 	key   *ecdh.PrivateKey
 	until time.Time
 }
 
-// offerPhraseKey answers member from, which is about to change the phrase,
-// with a one-off key to seal the new one for, one per member at a time.
-func (f *Fortress) offerPhraseKey(w http.ResponseWriter, from string) {
+// offers are the one-off keys given out, one per member at a time.
+type offers struct {
+	mu sync.Mutex
+	by map[string]offer
+}
+
+// serve answers member from, which is about to hand a phrase over, with a key
+// to seal it for.
+func (o *offers) serve(w http.ResponseWriter, from string) {
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal")
 		return
 	}
 	now := time.Now()
-	f.mu.Lock()
-	for id, o := range f.offered {
-		if now.After(o.until) {
-			delete(f.offered, id)
+	o.mu.Lock()
+	if o.by == nil {
+		o.by = map[string]offer{}
+	}
+	for id, old := range o.by {
+		if now.After(old.until) {
+			delete(o.by, id)
 		}
 	}
-	f.offered[from] = offer{key: key, until: now.Add(callTimeout)}
-	f.mu.Unlock()
+	o.by[from] = offer{key: key, until: now.Add(callTimeout)}
+	o.mu.Unlock()
 	writeJSON(w, newPhraseAsk{Key: key.PublicKey().Bytes()})
+}
+
+// take returns the key given to member from, which opens one phrase.
+func (o *offers) take(from string) (*ecdh.PrivateKey, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	given, ok := o.by[from]
+	delete(o.by, from)
+	return given.key, ok && !time.Now().After(given.until)
 }
 
 // takePhrase opens the phrase member from sent, sealed for the key it was
 // offered, and takes it.
 func (f *Fortress) takePhrase(w http.ResponseWriter, r *http.Request, from string) {
-	f.mu.Lock()
-	o, ok := f.offered[from]
-	delete(f.offered, from)
-	f.mu.Unlock()
+	own, ok := f.offered.take(from)
 	raw, err := io.ReadAll(r.Body)
-	if !ok || time.Now().After(o.until) || err != nil {
+	if !ok || err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return
 	}
-	p, err := openNewPhrase(o.key, raw, f.secret, from, f.self)
+	p, err := openNewPhrase(own, raw, f.secret, from, f.self)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return

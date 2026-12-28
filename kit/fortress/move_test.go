@@ -2,6 +2,8 @@ package fortress
 
 import (
 	"bytes"
+	"encoding/base64"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -162,5 +164,87 @@ func TestOnlyAnApprovedSiblingMovesAnInstance(t *testing.T) {
 	}
 	if b.given() != nil {
 		t.Error("alpha-2 took a secret from an instance it never approved")
+	}
+}
+
+// listening is a paired instance whose answers the test gives itself.
+type listening struct {
+	*paired
+	mu     sync.Mutex
+	bodies [][]byte
+}
+
+// openListening opens a paired instance that keeps the body of every call
+// before it hands the call to answer.
+func openListening(t *testing.T, url, name string, answer func(*paired) http.Handler) *listening {
+	t.Helper()
+	l := &listening{paired: &paired{name: name, id: identity(t, name).ID(), store: &memStore{}}}
+	next := answer(l.paired)
+	g, err := group.Open(group.Config{
+		Domain: keys.Domain("alpha"), Secret: oldSecret, Identity: identity(t, name),
+		Self: group.Self{Name: name}, Relay: group.RelayOwn, RelayURL: url, Store: l.store,
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		l.mu.Lock()
+		l.bodies = append(l.bodies, body)
+		l.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		next.ServeHTTP(w, r)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = g.Close() })
+	l.g = g
+	return l
+}
+
+func (l *listening) saw(secret []byte) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.ContainsFunc(l.bodies, func(b []byte) bool {
+		return bytes.Contains(b, []byte(base64.StdEncoding.EncodeToString(secret)))
+	})
+}
+
+func TestTheSecretMovesSealedForItsReceiver(t *testing.T) {
+	url := relayServer(t)
+	a := openPaired(t, url, "alpha-1")
+	b := openListening(t, url, "alpha-2", func(p *paired) http.Handler { return Moving(appRoutes(), p) })
+	older := openListening(t, url, "alpha-3", func(*paired) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != movePath {
+				http.NotFound(w, r)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	})
+	pairUp(t, a, b.paired)
+	pairUp(t, a, older.paired)
+
+	if took := Move(ctx(t), a.g, testSecret); !slices.Equal(took, []string{b.id}) {
+		t.Errorf("Move reached %v, want alpha-2 alone, since alpha-3 offers no key", took)
+	}
+	if !bytes.Equal(b.given(), testSecret) {
+		t.Errorf("alpha-2 was given %x", b.given())
+	}
+	for _, l := range []*listening{b, older} {
+		if l.saw(testSecret) {
+			t.Errorf("the call to %s shows the secret", l.name)
+		}
+	}
+}
+
+func TestASiblingOnAnOlderKitStillMovesAnInstance(t *testing.T) {
+	url := relayServer(t)
+	a, b := openPaired(t, url, "alpha-1"), openPaired(t, url, "alpha-2")
+	pairUp(t, a, b)
+	body := []byte(`{"secret":"` + base64.StdEncoding.EncodeToString(testSecret) + `"}`)
+	if status, _, err := a.g.Call(ctx(t), b.id, http.MethodPost, movePath, body); err != nil || status != http.StatusNoContent {
+		t.Fatalf("an unsealed secret is answered %d, %v", status, err)
+	}
+	if !bytes.Equal(b.given(), testSecret) {
+		t.Errorf("alpha-2 was given %x", b.given())
 	}
 }
