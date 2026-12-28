@@ -270,3 +270,33 @@ func TestAStreamEndsOnlyWhereTheMemberSignedIt(t *testing.T) {
 		})
 	}
 }
+
+func TestAStreamUnderWayEndsWithTheMembersRemoval(t *testing.T) {
+	const size = 1 << 20
+	la, lb := lan.New(lan.Config{}), lan.New(lan.Config{})
+	t.Cleanup(func() { _ = la.Close(); _ = lb.Close() })
+	begun, removed := make(chan struct{}), make(chan struct{})
+	a := open(t, "alpha", setup{lan: la})
+	b := open(t, "bravo", setup{lan: lb, stream: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		data := backupOf(size)
+		w.Header().Set("Content-Length", strconv.Itoa(size))
+		_, _ = w.Write(data[:size/2])
+		close(begun)
+		<-removed
+		_, _ = w.Write(data[size/2:])
+	})})
+	la.Observe(tagged(a.g, lan.Peer{ID: b.id, Name: "bravo", URL: b.srv.URL, Deployment: "container"}))
+	lb.Observe(tagged(b.g, lan.Peer{ID: a.id, Name: "alpha", URL: a.srv.URL, Deployment: "container"}))
+	meet(t, a, b)
+
+	go func() {
+		defer close(removed)
+		<-begun
+		if err := b.g.Remove(a.id); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, got, err := stream(t, a, b, "/backup"); !errors.Is(err, ErrStreamBroken) {
+		t.Errorf("alpha, taken out halfway, got %d bytes and %v, want ErrStreamBroken", len(got), err)
+	}
+}

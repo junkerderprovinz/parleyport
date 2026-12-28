@@ -237,3 +237,27 @@ func TestAnInstanceWithoutUploadsSaysSo(t *testing.T) {
 		t.Errorf("an upload to an instance that takes none = %d %v, want 404", status, err)
 	}
 }
+
+func TestAnUploadUnderWayEndsWithTheMembersRemoval(t *testing.T) {
+	a, b, k := uploadingPair(t, unchanged)
+	const size = 1 << 20
+	body, send := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = upload(t, a, b, "/restore", body, size)
+	}()
+	if _, err := send.Write(backupOf(size / 2)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "bravo to take the upload", func() bool { return k.asked.Load() == 1 })
+	if err := b.g.Remove(a.id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "bravo to give the upload up", func() bool { _, failed := k.state(); return len(failed) == 1 })
+	_ = send.Close()
+	<-done
+	if kept, failed := k.state(); len(kept) != 0 || !errors.Is(failed[0], ErrStreamBroken) {
+		t.Errorf("bravo kept %d uploads and failed with %v", len(kept), failed)
+	}
+}

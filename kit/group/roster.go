@@ -238,9 +238,10 @@ func (g *Group) leftLocked(id string, at time.Time) bool {
 }
 
 // dropLocked forgets where member id, gone from the group, was reached, and
-// has a relay it served given up at once.
+// has a relay it served and what is under way for it given up at once.
 func (g *Group) dropLocked(id string) {
 	delete(g.addrs, id)
+	g.endTransfersLocked(id)
 	if _, ok := g.served[id]; ok {
 		delete(g.served, id)
 		g.poke()

@@ -299,12 +299,18 @@ func (g *Group) serveUpload(ctx context.Context, w http.ResponseWriter, r *http.
 		g.answer(w, req, http.StatusServiceUnavailable, relay.RefusalBody("uploadBusy", "this instance is taking as many uploads as it may; try again in a moment"))
 		return
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	under, end := g.transfer(ctx, caller.ID)
+	defer end()
+	ctx, cancel := context.WithCancel(under)
 	defer cancel()
-	defer context.AfterFunc(g.ctx, cancel)()
 	rc := http.NewResponseController(w)
 	br := bufio.NewReaderSize(r.Body, pieceBytes+1024)
-	wait := func() { _ = rc.SetReadDeadline(time.Now().Add(streamWriteTimeout)) }
+	wait := func() error {
+		_ = rc.SetReadDeadline(time.Now().Add(streamWriteTimeout))
+		return under.Err()
+	}
+	// A read that already waits for the caller ends with the transfer.
+	defer context.AfterFunc(under, func() { _ = rc.SetReadDeadline(time.Now()) })()
 	verify := func(end, sig []byte) bool {
 		return relay.VerifyResult(g.signing, req.RequestID, caller.ID, req.Sealed,
 			relay.ProxyResult{Status: http.StatusOK, Body: end, Key: caller.Key, Sig: sig})

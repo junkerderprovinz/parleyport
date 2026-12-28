@@ -391,6 +391,8 @@ type Group struct {
 	// when each approved instance last told.
 	served      map[string]string
 	servedAsked map[string]time.Time
+	// transfers are the streams and uploads under way.
+	transfers map[*transfer]bool
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -504,6 +506,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		arrived:     map[string]time.Time{},
 		served:      map[string]string{},
 		servedAsked: map[string]time.Time{},
+		transfers:   map[*transfer]bool{},
 		groupKey:    groupKey,
 		ctx:         ctx,
 		cancel:      cancel,
@@ -823,6 +826,7 @@ func (g *Group) close(since time.Time, keepKnown bool) {
 			}
 			if first.After(since) {
 				delete(g.st.Members, id)
+				g.endTransfersLocked(id)
 				g.dirty = true
 			}
 		}

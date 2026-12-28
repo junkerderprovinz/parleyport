@@ -106,24 +106,31 @@ func (r *ageReader) Close() error {
 }
 
 // waiting calls wait before every read of r, so a connection gets time for
-// what comes next.
+// what comes next, and reads nothing once wait fails.
 type waiting struct {
 	r    io.Reader
-	wait func()
+	wait func() error
 }
 
 func (w waiting) Read(p []byte) (int, error) {
-	w.wait()
+	if err := w.wait(); err != nil {
+		return 0, err
+	}
 	return w.r.Read(p)
 }
 
-// timedWriter gives every write to an answer streamWriteTimeout to go out.
+// timedWriter gives every write to an answer streamWriteTimeout to go out,
+// and writes nothing once ctx is done.
 type timedWriter struct {
-	w  io.Writer
-	rc *http.ResponseController
+	ctx context.Context
+	w   io.Writer
+	rc  *http.ResponseController
 }
 
 func (t timedWriter) Write(p []byte) (int, error) {
+	if err := t.ctx.Err(); err != nil {
+		return 0, err
+	}
 	_ = t.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
 	return t.w.Write(p)
 }

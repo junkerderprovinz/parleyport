@@ -256,8 +256,9 @@ type streamReader struct {
 	got    int64
 	sum    hash.Hash
 	verify func(end, sig []byte) bool
-	// wait, if set, gives the connection time for the next piece.
-	wait  func()
+	// wait, if set, gives the connection time for the next piece, or says
+	// why none is taken any more.
+	wait  func() error
 	plain []byte
 	err   error
 }
@@ -276,7 +277,9 @@ func (r *streamReader) Read(p []byte) (int, error) {
 
 func (r *streamReader) next() error {
 	if r.wait != nil {
-		r.wait()
+		if err := r.wait(); err != nil {
+			return fmt.Errorf("%w: it was given up after %d of %d bytes: %w", ErrStreamBroken, r.got, r.length, err)
+		}
 	}
 	kind, sealed, err := readAnyPiece(r.br, pieceBytes+r.aead.Overhead())
 	if err != nil {
@@ -319,6 +322,44 @@ func (r *streamReader) Close() error {
 	return r.body.Close()
 }
 
+// transfer is a stream or an upload under way for a member.
+type transfer struct {
+	member string
+	cancel context.CancelFunc
+}
+
+// transfer returns ctx for a stream or an upload of member id, cancelled when
+// id leaves the group or the group closes. end has to be called after it.
+func (g *Group) transfer(ctx context.Context, id string) (_ context.Context, end func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(g.ctx, cancel)
+	t := &transfer{member: id, cancel: cancel}
+	g.mu.Lock()
+	// The member may have been taken out since the call was admitted.
+	if _, ok := g.st.Members[id]; ok {
+		g.transfers[t] = true
+	} else {
+		cancel()
+	}
+	g.mu.Unlock()
+	return ctx, func() {
+		g.mu.Lock()
+		delete(g.transfers, t)
+		g.mu.Unlock()
+		stop()
+		cancel()
+	}
+}
+
+// endTransfersLocked breaks off what is under way for member id.
+func (g *Group) endTransfersLocked(id string) {
+	for t := range g.transfers {
+		if t.member == id {
+			t.cancel()
+		}
+	}
+}
+
 // serveStream answers a stream call that came directly.
 func (g *Group) serveStream(ctx context.Context, w http.ResponseWriter, req inbound, call relay.ProxyCall) {
 	caller, refused := g.admitCall(ctx, call)
@@ -341,9 +382,8 @@ func (g *Group) serveStream(ctx context.Context, w http.ResponseWriter, req inbo
 		g.answer(w, req, http.StatusNotFound, relay.RefusalBody("noStreams", "this instance sends no streams"))
 		return
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	defer context.AfterFunc(g.ctx, cancel)()
+	ctx, end := g.transfer(ctx, caller.ID)
+	defer end()
 	hreq, err := http.NewRequestWithContext(context.WithValue(ctx, callerKey{}, caller), call.Method, path, http.NoBody)
 	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		g.answer(w, req, http.StatusBadRequest, nil)
@@ -504,13 +544,16 @@ func (s *streamWriter) start() {
 		return
 	}
 	if s.to != nil {
-		if s.aw, err = age.Encrypt(timedWriter{s.w, s.rc}, s.to); err != nil {
+		if s.aw, err = age.Encrypt(timedWriter{s.ctx, s.w, s.rc}, s.to); err != nil {
 			s.failed = true
 		}
 	}
 }
 
 func (s *streamWriter) send(kind byte, b []byte) error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
 	_ = s.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
 	return writePiece(s.w, kind, b)
 }
