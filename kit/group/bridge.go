@@ -54,7 +54,7 @@ func (g *Group) bridgeTo(ctx context.Context, id string) (*http.Client, error) {
 	}()
 	status, body, err := g.callOn(ctx, via, id, http.MethodPost, bridgePath, token)
 	if err == nil && status != http.StatusOK {
-		err = fmt.Errorf("%s answered the bridge with HTTP %d: %s", id, status, body)
+		err = fmt.Errorf("%s answered the bridge with HTTP %d: %q", id, status, body)
 	}
 	if err != nil {
 		cancel()

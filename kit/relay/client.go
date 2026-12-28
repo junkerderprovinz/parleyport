@@ -417,7 +417,7 @@ func (c *Client) Proxy(ctx context.Context, target, method, path string, body []
 	case reasonReconnected, reasonDisconnected, reasonDropped:
 		return nil, http.StatusBadGateway, connError{resp.Error, ErrCutOff}
 	default:
-		return nil, http.StatusBadGateway, errors.New("relay: " + resp.Error)
+		return nil, http.StatusBadGateway, fmt.Errorf("relay: %q", resp.Error)
 	}
 	result, err := OpenResult(c.frameKey, c.ownAge(), id, resp.Sealed)
 	if err != nil {

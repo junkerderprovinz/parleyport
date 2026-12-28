@@ -71,7 +71,7 @@ func (g *Group) HandNewPhrase(ctx context.Context, id string, p NewPhrase) error
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("group: %s offered no key for the new phrase: %d %s", id, status, raw)
+		return fmt.Errorf("group: %s offered no key for the new phrase: %d %q", id, status, raw)
 	}
 	var asked phraseKey
 	if err := json.Unmarshal(raw, &asked); err != nil {
@@ -86,7 +86,7 @@ func (g *Group) HandNewPhrase(ctx context.Context, id string, p NewPhrase) error
 		return err
 	}
 	if status != http.StatusNoContent {
-		return fmt.Errorf("group: %s did not take the new phrase: %d %s", id, status, raw)
+		return fmt.Errorf("group: %s did not take the new phrase: %d %q", id, status, raw)
 	}
 	return nil
 }

@@ -704,3 +704,24 @@ func TestACallOnAConnectionClosedUnderItIsAway(t *testing.T) {
 		t.Fatalf("a call on a closed connection: %v, want ErrAway", err)
 	}
 }
+
+func TestAnUnsealedErrorStaysOnOneLine(t *testing.T) {
+	addr, _ := relayOn(t, "127.0.0.1:0")
+	alpha := startClient(t, addr, bridgeKey, alphaID, nil)
+	bravo := dialInstance(t, "ws://"+addr+connectPath, bridgeKey, bravoID)
+	readFrame(t, bravo, TypeAnnounce)
+	waitFor(t, "alpha to see bravo", func() bool { return len(alpha.Siblings()) == 1 })
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := alpha.Proxy(context.Background(), bravoID, http.MethodGet, "/api/links", nil)
+		done <- err
+	}()
+	var req ProxyRequest
+	if err := readFrame(t, bravo, TypeProxyRequest).Into(&req); err != nil {
+		t.Fatal(err)
+	}
+	writeFrame(t, bravo, TypeProxyResponse, ProxyResponse{RequestID: req.RequestID, Error: "full\n12:00:00  signed in"})
+	if err := <-done; err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "signed in") {
+		t.Errorf("the relay's error reads %q", err)
+	}
+}
