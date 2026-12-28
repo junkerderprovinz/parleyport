@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/junkerderprovinz/parleyport/kit/keys"
 	"github.com/junkerderprovinz/parleyport/kit/lan"
@@ -303,5 +304,58 @@ func TestAGroupOpensOnItsKeysAlone(t *testing.T) {
 	meet(t, a, b)
 	if id := whoami(t, b, a); id != b.id {
 		t.Errorf("alpha's app saw caller %q, want bravo", id)
+	}
+}
+
+func TestAnInstanceThatTurnsThisOneAwayIsNotServed(t *testing.T) {
+	url := relayServer(t)
+	start := time.Now()
+	a := open(t, "alpha", setup{relay: url, byPhrase: true})
+	b := open(t, "bravo", setup{relay: url, byPhrase: true})
+	waitFor(t, "alpha to see bravo", func() bool { _, ok := memberOf(a.g, b.id); return ok })
+	waitFor(t, "bravo to see alpha", func() bool { _, ok := memberOf(b.g, a.id); return ok })
+	meet(t, a, b)
+	b.g.CloseToNew(start)
+	if status, _, _ := call(t, a, b, http.MethodGet, "/api/whoami", nil); status != http.StatusForbidden {
+		t.Fatalf("bravo turns alpha away with %d", status)
+	}
+	for range 3 {
+		_, _, err := call(t, b, a, http.MethodGet, "/api/whoami", nil)
+		var untrusted *relay.UntrustedAnswer
+		if !errors.As(err, &untrusted) {
+			t.Fatalf("bravo calls alpha: %v", err)
+		}
+		if untrusted.Status != http.StatusForbidden {
+			t.Errorf("bravo, which alpha lists no more, is answered %d, want 403", untrusted.Status)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, ok := memberOf(a.g, b.id); ok {
+		t.Error("alpha lists bravo, which turns it away")
+	}
+}
+
+func TestAnInstanceThatAnswersAgainIsServedAndListed(t *testing.T) {
+	url := relayServer(t)
+	a := open(t, "alpha", setup{relay: url, byPhrase: true})
+	b := open(t, "bravo", setup{relay: url, byPhrase: true, app: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/closed" {
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write(strangerRefusal.body)
+	})})
+	waitFor(t, "alpha to see bravo", func() bool { _, ok := memberOf(a.g, b.id); return ok })
+	waitFor(t, "bravo to see alpha", func() bool { _, ok := memberOf(b.g, a.id); return ok })
+	meet(t, a, b)
+	if status, _, _ := call(t, a, b, http.MethodGet, "/closed", nil); status != http.StatusForbidden {
+		t.Fatalf("bravo turns alpha away with %d", status)
+	}
+	waitFor(t, "alpha to serve bravo again", func() bool {
+		status, _, _ := call(t, b, a, http.MethodGet, "/api/whoami", nil)
+		return status == http.StatusOK
+	})
+	if _, ok := memberOf(a.g, b.id); !ok {
+		t.Error("alpha serves bravo and does not list it")
 	}
 }

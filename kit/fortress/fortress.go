@@ -676,11 +676,18 @@ func (f *Fortress) Members() []Member {
 func (f *Fortress) Remove(id string) error {
 	err := f.group.Remove(id)
 	if f.pairing != nil {
-		if _, ok := listed(f.pairing, id); ok {
-			err = errors.Join(err, f.pairing.Remove(id))
-		}
+		err = errors.Join(err, takeOut(f.pairing, id))
 	}
 	return err
+}
+
+// takeOut removes member id from g, listed there or not, unless it was
+// taken out already.
+func takeOut(g *group.Group, id string) error {
+	if _, out := g.Roster().Removed[id]; out {
+		return nil
+	}
+	return g.Remove(id)
 }
 
 // Leave tells every member in reach, in the fortress and the pairing, that
@@ -721,9 +728,7 @@ func (f *Fortress) fortressRemoved(id string) {
 		_ = old.Import(group.Roster{Removed: map[string]time.Time{id: time.Now()}})
 	}
 	if f.pairing != nil {
-		if _, ok := listed(f.pairing, id); ok {
-			_ = f.pairing.Remove(id)
-		}
+		_ = takeOut(f.pairing, id)
 	}
 	f.closeIfRemoved()
 }
@@ -751,7 +756,8 @@ func (f *Fortress) forgetMember(id string) {
 
 // pairingRemoved follows a removal in the pairing into the fortress. The
 // pairing opens first, so one that comes in before the fortress is open waits
-// until it is.
+// until it is. A phone holds the keys of the pairing alone, so taking one out
+// is no removal in the fortress.
 func (f *Fortress) pairingRemoved(id string) {
 	f.mu.Lock()
 	g := f.group
@@ -762,8 +768,8 @@ func (f *Fortress) pairingRemoved(id string) {
 	if g == nil {
 		return
 	}
-	if _, ok := listed(g, id); ok {
-		_ = g.Remove(id)
+	if _, ok := listed(g, id); ok || relay.ValidInstanceID(id) {
+		_ = takeOut(g, id)
 	}
 }
 

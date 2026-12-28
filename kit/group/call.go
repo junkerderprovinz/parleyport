@@ -241,6 +241,7 @@ func (g *Group) noteAnswer(id string, status int, body []byte, now time.Time) {
 	defer g.mu.Unlock()
 	if status == http.StatusForbidden && bytes.Contains(body, []byte(`"memberPending"`)) {
 		g.awaiting[id] = now
+		delete(g.strangerTo, id)
 	} else {
 		delete(g.awaiting, id)
 	}
@@ -254,12 +255,13 @@ func (g *Group) noteAnswer(id string, status int, body []byte, now time.Time) {
 			}
 		}
 		g.heard[id] = true
+		delete(g.strangerTo, id)
 	}
 	if status == http.StatusForbidden && bytes.Contains(body, []byte(`"`+ClosedUntilNewPhrase+`"`)) {
 		g.shutOut = now
 	}
 	if status == http.StatusForbidden && (bytes.Contains(body, []byte(`"groupClosed"`)) || bytes.Contains(body, []byte(`"`+ClosedUntilNewPhrase+`"`))) {
-		g.strangerTo[id] = true
+		g.strangerTo[id] = time.Time{}
 		if _, ok := g.st.Members[id]; ok {
 			delete(g.st.Members, id)
 			g.dirty = true

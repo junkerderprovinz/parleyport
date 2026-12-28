@@ -376,8 +376,10 @@ type Group struct {
 	// shutOut is when a member last turned this instance away with
 	// ClosedUntilNewPhrase.
 	shutOut time.Time
-	// strangerTo are the instances that refused this one as a stranger.
-	strangerTo map[string]bool
+	// strangerTo are the instances that refused this one as a stranger, each
+	// with when it was asked again. They are neither listed nor served until
+	// they answer.
+	strangerTo map[string]time.Time
 	heard      map[string]bool
 	greeted    map[string]time.Time
 	synced     map[string]time.Time
@@ -493,7 +495,7 @@ func Open(cfg Config, serve http.Handler) (*Group, error) {
 		failed:      map[string]time.Time{},
 		awaiting:    map[string]time.Time{},
 		offered:     map[string]offer{},
-		strangerTo:  map[string]bool{},
+		strangerTo:  map[string]time.Time{},
 		heard:       map[string]bool{},
 		greeted:     map[string]time.Time{},
 		synced:      map[string]time.Time{},
@@ -978,7 +980,8 @@ func (g *Group) look(now time.Time) map[string]*Member {
 	}
 	for id, m := range view {
 		_, left := g.st.Left[id]
-		if _, gone := g.st.Removed[id]; gone || left || id == g.self || g.strangerTo[id] {
+		_, stranger := g.strangerTo[id]
+		if _, gone := g.st.Removed[id]; gone || left || id == g.self || stranger {
 			delete(view, id)
 			continue
 		}

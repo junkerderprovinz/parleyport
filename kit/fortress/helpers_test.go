@@ -285,6 +285,10 @@ func appRoutes() http.Handler {
 		n, _ := strconv.Atoi(r.PathValue("n"))
 		_, _ = w.Write(make([]byte, n))
 	})
+	mux.HandleFunc("GET /api/closed", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write(relay.RefusalBody("groupClosed", "this instance takes no new members on this phrase"))
+	})
 	mux.HandleFunc("GET /api/whoami", func(w http.ResponseWriter, r *http.Request) {
 		c, _ := group.CallerOf(r.Context())
 		_, _ = w.Write([]byte(c.ID))

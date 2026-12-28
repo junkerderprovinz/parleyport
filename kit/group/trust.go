@@ -245,6 +245,7 @@ var (
 	// whose id its key already used.
 	dropped         = &refusal{status: relay.StatusDrop}
 	pendingRefusal  = refuse(http.StatusForbidden, "memberPending", "this device waits for approval on an instance of the group")
+	unlistedRefusal = refuse(http.StatusForbidden, "memberUnlisted", "this instance serves no device that turned it away, until that one answers it again")
 	unsignedRefusal = refuse(http.StatusForbidden, "memberUnsigned", "this device does not sign its calls, which every member of the group has to; update it")
 	unnamedRefusal  = refuse(http.StatusForbidden, "memberUnnamed", "a signed call has to name the member it comes from")
 	kindRefusal     = refuse(http.StatusForbidden, "memberKind", "this call names an id that its key and kind do not make")
@@ -405,6 +406,10 @@ func (g *Group) admit(call relay.ProxyCall, source string, vouched, asked bool, 
 	if _, revoked := st.Revoked[hex.EncodeToString(call.Key)]; revoked || removed || left {
 		return Caller{}, removedRefusal
 	}
+	if _, ok := g.strangerTo[call.From]; ok {
+		g.askAgainLocked(call.From, now)
+		return Caller{}, unlistedRefusal
+	}
 	ask := g.mayJoin != nil && g.byPhrase && !vouched && !asked && g.closedSince.IsZero()
 	if rec, ok := st.Members[call.From]; ok {
 		if g.vouchedOnly && !vouched {
@@ -519,6 +524,20 @@ func waitingLocked(st *state) int {
 		}
 	}
 	return n
+}
+
+// askAgainLocked greets instance id, which turned this one away and calls all
+// the same, to hear whether it still does.
+func (g *Group) askAgainLocked(id string, now time.Time) {
+	if g.closed || now.Sub(g.strangerTo[id]) < greetEvery {
+		return
+	}
+	g.strangerTo[id] = now
+	g.wg.Go(func() {
+		ctx, cancel := context.WithTimeout(g.ctx, callTimeout)
+		defer cancel()
+		_, _, _ = g.Call(ctx, id, http.MethodGet, helloPath, nil)
+	})
 }
 
 // trustsAnswer reports whether an answer signed by key may count as instance

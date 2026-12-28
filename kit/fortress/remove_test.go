@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/junkerderprovinz/parleyport/kit/group"
+	"github.com/junkerderprovinz/parleyport/kit/member"
 )
 
 func TestARemovedMemberCanDoNothing(t *testing.T) {
@@ -104,4 +105,60 @@ func TestAMemberKeepsTheAppItNamedFirst(t *testing.T) {
 	if p, ok := pairedWith(a.f.Pairing(), b.id); ok && p.State == group.StateApproved {
 		t.Error("alpha approved bravo-1 in its own pairing")
 	}
+}
+
+func TestASiblingThatTurnedThisOneAwayIsStillTakenOutOfThePairing(t *testing.T) {
+	n := inRelay(t, "alpha", "alpha-1", "alpha", "alpha-2")
+	a, b := n[0], n[1]
+	meet(t, a, b)
+	waitFor(t, "the pairing to follow the fortress", func() bool {
+		p, _ := pairedWith(a.f.Pairing(), b.id)
+		q, _ := pairedWith(b.f.Pairing(), a.id)
+		return p.State == group.StateApproved && q.State == group.StateApproved
+	})
+	if status, _, _ := a.f.Pairing().Call(ctx(t), b.id, http.MethodGet, "/api/closed", nil); status != http.StatusForbidden {
+		t.Fatalf("alpha-2 turns alpha-1 away with %d", status)
+	}
+	if err := a.f.Remove(b.id); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := b.f.Pairing().Call(ctx(t), a.id, http.MethodGet, "/api/whoami", nil); status != http.StatusGone {
+		t.Errorf("alpha-2 is answered %d in the pairing after its removal, want 410", status)
+	}
+}
+
+func TestARemovalInThePairingClosesTheFortressToNewKeys(t *testing.T) {
+	url := relayServer(t)
+	c := open(t, "alpha", "alpha-3", setup{relay: url})
+	// alpha-1 is in the pairing alone, as after stepping out.
+	out, err := OpenPairing(config(t, &node{name: "alpha-1", app: "alpha", store: &memStore{}, pairStore: &memStore{}}, setup{relay: url}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	outID := identity(t, "alpha-1").ID()
+	for _, pair := range []struct {
+		g  *group.Group
+		id string
+	}{{c.f.Pairing(), outID}, {out, c.id}} {
+		waitFor(t, "the pairing to meet", func() bool { m, _ := pairedWith(pair.g, pair.id); return m.State != "" })
+		if err := pair.g.Approve(pair.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	phone := member.ID(member.KindMobile, identity(t, "phone").Public())
+	if err := c.f.Pairing().Remove(phone); err != nil {
+		t.Fatal(err)
+	}
+	if !c.f.removedSince(time.Time{}).IsZero() {
+		t.Error("taking a phone out of the pairing counts as a removal in the fortress")
+	}
+
+	if err := out.Remove(identity(t, "alpha-2").ID()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "alpha-3 to hear of the removal", func() bool { return !c.f.removedSince(time.Time{}).IsZero() })
+	back := open(t, "alpha", "alpha-4", setup{relay: url})
+	waitFor(t, "alpha-3 to turn a new key away", func() bool { return waitsForNewPhrase(t, back, c) })
 }
