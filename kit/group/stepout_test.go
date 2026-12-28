@@ -148,6 +148,8 @@ func TestAMemberStaysOutWhenItsWordOfSteppingOutArrivesTwice(t *testing.T) {
 	n := onRelay(t, "alpha", "bravo")
 	a, b := n[0], n[1]
 	meet(t, a, b)
+	// A greeting of its own in between would bring bravo back.
+	b.g.steppedOut.Store(true)
 	at := time.Now().Unix()
 	body, err := json.Marshal(decision{Op: opOut, ID: b.id, At: at, Sig: b.g.identity.Sign(b.g.outMessage(b.id, at))})
 	if err != nil {
