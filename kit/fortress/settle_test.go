@@ -1,6 +1,7 @@
 package fortress
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -114,5 +115,27 @@ func TestTheOldPairingClosesWhenTheWindowIsOverAndKeepsWhoStayedBehind(t *testin
 	}
 	if m, _ := pairedWith(n.f.Pairing(), b.id); m.State != group.StateApproved {
 		t.Errorf("alpha-2 is %q in the pairing", m.State)
+	}
+}
+
+func TestAMemberTakenOutIsNotLeftToFollow(t *testing.T) {
+	url := relayServer(t)
+	a, b, c := openPaired(t, url, "alpha-1"), openPaired(t, url, "alpha-2"), openPaired(t, url, "alpha-3")
+	pairUp(t, a, b)
+	pairUp(t, a, c)
+	n := moveIn(t, url, a, nil)
+	if got := leftOf(n, a); !slices.Equal(got, sorted(b.id, c.id)) {
+		t.Fatalf("left after the move = %v, want alpha-2 and alpha-3", got)
+	}
+
+	if err := n.f.Remove(b.id); err != nil {
+		t.Fatal(err)
+	}
+	key := hex.EncodeToString(identity(t, c.name).Public())
+	if err := n.f.Pairing().Import(group.Roster{Revoked: map[string]time.Time{key: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := leftOf(n, a); len(got) != 0 {
+		t.Errorf("left after both were taken out = %v, want nobody", got)
 	}
 }

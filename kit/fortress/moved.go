@@ -3,6 +3,7 @@ package fortress
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,19 +89,30 @@ func movedSet(id string, status int, body []byte) (keys.Set, error) {
 // Left lists the members the app's own pairing old let in that the pairing
 // in the fortress has not met since it moved there: instances that have not
 // followed with Move, and phones and viewers that have not with MovedKeys.
-// What the pairing met is kept in its store, so a restart forgets nobody.
+// What the pairing met is kept in its store, so a restart forgets nobody. A
+// member taken out of the fortress or the pairing is not listed, whether or
+// not old heard of it.
 func (f *Fortress) Left(old *group.Group) []group.Member {
 	met := map[string]bool{}
+	rosters := []group.Roster{f.group.Roster()}
 	if f.pairing != nil {
+		rosters = append(rosters, f.pairing.Roster())
 		for _, m := range f.pairing.Members() {
 			if !m.Met.IsZero() {
 				met[m.ID] = true
 			}
 		}
 	}
+	takenOut := func(m group.Member) bool {
+		return slices.ContainsFunc(rosters, func(r group.Roster) bool {
+			_, removed := r.Removed[m.ID]
+			_, revoked := r.Revoked[hex.EncodeToString(m.Key)]
+			return removed || revoked
+		})
+	}
 	var out []group.Member
 	for _, m := range old.Members() {
-		if m.State == group.StateApproved && !met[m.ID] {
+		if m.State == group.StateApproved && !met[m.ID] && !takenOut(m) {
 			out = append(out, m)
 		}
 	}
