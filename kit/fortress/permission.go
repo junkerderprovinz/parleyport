@@ -165,7 +165,9 @@ func (f *Fortress) permitted(app, action string) bool {
 }
 
 // SetPermission switches whether the app from may run action at the app to,
-// here and on every instance reachable now. The others fetch it later.
+// here and on every instance reachable now. The others fetch it later. An
+// action that starts off, which is ImportAction, is switched on at to alone:
+// any other app shows it as on and is still refused.
 func (f *Fortress) SetPermission(from, to, action string, on bool) error {
 	k := permissionKey{From: from, To: to, Action: action}
 	if !k.valid() {
@@ -227,6 +229,10 @@ func (f *Fortress) takeSwitch(w http.ResponseWriter, r *http.Request, caller str
 		writeError(w, http.StatusBadRequest, "bad_request")
 		return
 	}
+	if f.onlyHere(k, s) {
+		writeError(w, http.StatusForbidden, "only_there")
+		return
+	}
 	f.mu.Lock()
 	if f.book.Permissions == nil {
 		f.book.Permissions = permissionTable{}
@@ -236,6 +242,12 @@ func (f *Fortress) takeSwitch(w http.ResponseWriter, r *http.Request, caller str
 	}
 	f.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// onlyHere reports whether s is for this app alone to make: it switches on
+// what starts off here. Taken from anyone else, a member could let itself in.
+func (f *Fortress) onlyHere(k permissionKey, s switchState) bool {
+	return s.On && k.To == f.app.ID && !onByDefault(k.Action)
 }
 
 func (f *Fortress) permissionList() []switchEntry {
@@ -265,7 +277,7 @@ func (f *Fortress) pull(ctx context.Context, id string, now time.Time) {
 		f.book.Permissions = permissionTable{}
 	}
 	for _, e := range entries {
-		if k, s := e.split(); k.valid() && f.book.Permissions.merge(k, s, now) {
+		if k, s := e.split(); k.valid() && !f.onlyHere(k, s) && f.book.Permissions.merge(k, s, now) {
 			f.dirty = true
 		}
 	}

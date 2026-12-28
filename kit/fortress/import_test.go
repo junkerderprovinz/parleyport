@@ -3,8 +3,10 @@ package fortress
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
@@ -12,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/junkerderprovinz/parleyport/kit/group"
 )
@@ -195,5 +198,67 @@ func TestAnAppWithoutImportTakesNone(t *testing.T) {
 	if f, err := Open(cfg); err == nil {
 		_ = f.Close()
 		t.Error("backup.import was taken as an ordinary action")
+	}
+}
+
+// passOn has from tell to of a switch and returns once to answered.
+func passOn(t *testing.T, from, to *node, e switchEntry) {
+	t.Helper()
+	body, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := from.f.group.Call(ctx(t), to.id, http.MethodPost, permissionsPath, body); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOnlyTheAppThatTakesAnImportSwitchesItOn(t *testing.T) {
+	r := &restoring{}
+	a, b := onOneNetwork(t, setup{uses: []string{ImportAction}}, setup{importer: r.take}, unchanged)
+	data := backupOf(1000)
+	refused := func(when string) {
+		t.Helper()
+		if err := handBack(t, a, b, data); !errors.Is(err, ErrPermissionOff) {
+			t.Errorf("an import %s: %v, want ErrPermissionOff", when, err)
+		}
+		if p, _ := importPermission(b.f, "alpha", "bravo"); p.On {
+			t.Errorf("%s bravo lists the import as on", when)
+		}
+	}
+
+	on := switchEntry{From: "alpha", To: "bravo", Action: ImportAction, On: true, At: time.Now(), By: a.id}
+	passOn(t, a, b, on)
+	refused("alpha switched on")
+	on.By = b.id
+	a.f.mu.Lock()
+	k, s := on.split()
+	a.f.book.Permissions = permissionTable{k: s}
+	a.f.mu.Unlock()
+	b.f.pull(ctx(t), a.id, time.Now())
+	refused("alpha lists as switched on by bravo")
+
+	if err := b.f.SetPermission("alpha", "bravo", ImportAction, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := handBack(t, a, b, data); err != nil {
+		t.Errorf("an import bravo switched on: %v", err)
+	}
+	passOn(t, a, b, switchEntry{From: "alpha", To: "bravo", Action: ImportAction, At: time.Now().Add(time.Second), By: a.id})
+	refused("alpha switched off")
+}
+
+func TestAnImportSwitchedOnBeforeStaysOn(t *testing.T) {
+	n := &node{name: "bravo-1", app: "bravo", id: identity(t, "bravo-1").ID(), store: &memStore{}, pairStore: &memStore{}}
+	s := setup{noPair: true, importer: (&restoring{}).take}
+	n.f = reopen(t, n, s)
+	n.f.mu.Lock()
+	n.f.book.Permissions = permissionTable{{From: "alpha", To: "bravo", Action: ImportAction}: {On: true, At: time.Now(), By: identity(t, "alpha-1").ID()}}
+	n.f.dirty = true
+	n.f.mu.Unlock()
+	closeAll(t, n)
+	n.f = reopen(t, n, s)
+	if !n.f.permitted("alpha", ImportAction) {
+		t.Error("an import that was on is off after a restart")
 	}
 }

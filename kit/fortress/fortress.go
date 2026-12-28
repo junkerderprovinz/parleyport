@@ -11,7 +11,8 @@
 // action: an app offers actions by name and runs them for the members that
 // call, unless somebody switched off the permission for the calling app. Every
 // permission is on until then, and a switch made at any instance reaches all
-// of them.
+// of them. Only ImportAction starts off, and an instance takes nobody else's
+// word that it is on.
 //
 // An app that keeps events lets the members whose app may run EventsAction
 // read them by cursor. Rules turn them into actions: when a member adds an
@@ -214,11 +215,11 @@ type Config struct {
 	Export func(ctx context.Context, from Caller) (backup io.ReadCloser, n int64, err error)
 	// Import takes a backup, n bytes long, that another member hands back
 	// with Fortress.Import, if its app may run ImportAction here, which is
-	// off until somebody switches it on. It runs only for a member on this
-	// network. A read of backup fails with group.ErrStreamBroken where it
-	// would end if the backup arrived damaged, so the app keeps it only after
-	// reading it to io.EOF. A *Refusal says no with a code the member sees.
-	// nil takes no backup.
+	// off until somebody switches it on at this instance. It runs only for a
+	// member on this network. A read of backup fails with
+	// group.ErrStreamBroken where it would end if the backup arrived damaged,
+	// so the app keeps it only after reading it to io.EOF. A *Refusal says no
+	// with a code the member sees. nil takes no backup.
 	Import func(ctx context.Context, from Caller, backup io.Reader, n int64) error
 	// Events are what members whose app may run EventsAction here read of
 	// this instance; nil keeps none.

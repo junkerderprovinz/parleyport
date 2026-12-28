@@ -12,7 +12,8 @@ import (
 
 // ImportAction is the permission behind Import: an app that hands backups
 // back lists it in Config.Uses. Unlike every other permission it is off until
-// somebody switches it on, since an import replaces what the app holds.
+// somebody switches it on at the instance that takes the backup, since an
+// import replaces what the app holds.
 const ImportAction = "backup.import"
 
 const importPath = prefix + "import"
