@@ -233,9 +233,9 @@ func (s *Server) Len() int {
 	return len(s.clients)
 }
 
-// Revoke closes every connection that Admit would turn away if it connected
-// again. An instance serving a relay calls it when its group or its switch
-// changes, since Admit is only asked on connect.
+// Revoke closes every connection and every bridge that Admit would turn away
+// if it connected again. An instance serving a relay calls it when its group
+// or its switch changes, since Admit is only asked on connect.
 func (s *Server) Revoke() {
 	s.mu.Lock()
 	var gone []Conn
@@ -247,6 +247,9 @@ func (s *Server) Revoke() {
 	s.mu.Unlock()
 	for _, c := range gone {
 		s.leave(c, "this relay no longer serves its key")
+	}
+	for _, c := range s.bridges.refused(s.admits) {
+		_ = c.CloseNow()
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -231,5 +232,35 @@ func TestAnIdleBridgeEnds(t *testing.T) {
 	}
 	if took := time.Since(start); took > wsTimeout/2 {
 		t.Errorf("an idle bridge stayed open for %s", took)
+	}
+}
+
+func TestRevokeEndsTheBridgesOfAKeyNoLongerServed(t *testing.T) {
+	s := New()
+	var refused atomic.Bool
+	s.Admit = func(string) bool { return !refused.Load() }
+	alpha, bravo := twoMembers(t, bridgeRelayOn(t, s))
+	served, calling := bridged(t, alpha, bravo, newToken(t))
+
+	s.Revoke()
+	go func() { _, _ = calling.Write([]byte("still")) }()
+	got := make([]byte, 5)
+	if _, err := io.ReadFull(served, got); err != nil {
+		t.Fatalf("a Revoke that changed nothing ended the bridge: %v", err)
+	}
+
+	refused.Store(true)
+	s.Revoke()
+	for name, end := range map[string]net.Conn{"serving": served, "calling": calling} {
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			_, _ = end.Read(got)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(wsTimeout):
+			t.Errorf("the %s end stays open", name)
+		}
 	}
 }

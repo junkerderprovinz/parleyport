@@ -81,6 +81,8 @@ type bridges struct {
 	mu      sync.Mutex
 	waiting map[[32]byte]*bridgeEnd
 	open    int
+	// ends are the ends open or waiting, each with its key.
+	ends    map[*websocket.Conn]string
 	perKey  map[string]int
 	day     string
 	used    map[string]*keyUse
@@ -103,7 +105,7 @@ type keyUse struct {
 }
 
 func newBridges() *bridges {
-	return &bridges{waiting: map[[32]byte]*bridgeEnd{}, perKey: map[string]int{}, used: map[string]*keyUse{}}
+	return &bridges{waiting: map[[32]byte]*bridgeEnd{}, ends: map[*websocket.Conn]string{}, perKey: map[string]int{}, used: map[string]*keyUse{}}
 }
 
 var errBridgeLimit = errors.New("this relay carries no more for this group today, or for anyone this month")
@@ -135,8 +137,8 @@ func (b *bridges) spentLocked(key string, l BridgeLimits) bool {
 	return l.Daily > 0 && b.useOf(key, l).bytes >= l.Daily || l.Monthly > 0 && b.monthly >= l.Monthly
 }
 
-// enter counts one more bridge end on key, if the limits leave room.
-func (b *bridges) enter(key string, l BridgeLimits) error {
+// enter counts c as one more bridge end on key, if the limits leave room.
+func (b *bridges) enter(c *websocket.Conn, key string, l BridgeLimits) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.roll(time.Now())
@@ -149,17 +151,32 @@ func (b *bridges) enter(key string, l BridgeLimits) error {
 		return errors.New("this group has as many bridges open as a group may")
 	}
 	b.open++
+	b.ends[c] = key
 	b.perKey[key]++
 	return nil
 }
 
-func (b *bridges) leave(key string) {
+func (b *bridges) leave(c *websocket.Conn, key string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.open--
+	delete(b.ends, c)
 	if b.perKey[key]--; b.perKey[key] <= 0 {
 		delete(b.perKey, key)
 	}
+}
+
+// refused lists the ends whose key admits turns away.
+func (b *bridges) refused(admits func(key string) bool) []*websocket.Conn {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []*websocket.Conn
+	for c, key := range b.ends {
+		if !admits(key) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // carry books n bytes for key and returns what to wait on first, or an error
@@ -256,10 +273,23 @@ func (s *Server) tellUsage(key string, settled bool) {
 	}
 }
 
-// leaveBridge counts a bridge end of key off and tells the members what the
-// bridge carried.
-func (s *Server) leaveBridge(key string) {
-	s.bridges.leave(key)
+// enterBridge counts c as one more bridge end on key. A key given up since the
+// caller looked is either turned away here or found by Revoke.
+func (s *Server) enterBridge(c *websocket.Conn, key string) error {
+	if err := s.bridges.enter(c, key, s.BridgeLimits); err != nil {
+		return err
+	}
+	if !s.admits(key) {
+		s.leaveBridge(c, key)
+		return errNotServed
+	}
+	return nil
+}
+
+// leaveBridge counts c, a bridge end of key, off and tells the members what
+// the bridge carried.
+func (s *Server) leaveBridge(c *websocket.Conn, key string) {
+	s.bridges.leave(c, key)
 	s.tellUsage(key, true)
 }
 
@@ -295,11 +325,11 @@ func (s *Server) ServeBridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.succeed(addr)
-	if err := s.bridges.enter(hello.Key, s.BridgeLimits); err != nil {
+	if err := s.enterBridge(c, hello.Key); err != nil {
 		_ = c.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
-	defer s.leaveBridge(hello.Key)
+	defer s.leaveBridge(c, hello.Key)
 	c.SetReadLimit(bridgeMessage + 1<<10)
 
 	id := sha256.Sum256(append([]byte(hello.Key+"\x00"), hello.Token...))

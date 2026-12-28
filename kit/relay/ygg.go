@@ -195,11 +195,11 @@ func (s *Server) ServeYggdrasil(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.succeed(addr)
-	if err := s.bridges.enter(hello.Key, s.BridgeLimits); err != nil {
+	if err := s.enterBridge(c, hello.Key); err != nil {
 		_ = c.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
-	defer s.leaveBridge(hello.Key)
+	defer s.leaveBridge(c, hello.Key)
 	node, err := s.joinHub(hello.Key)
 	if err != nil {
 		_ = c.Close(websocket.StatusTryAgainLater, err.Error())
