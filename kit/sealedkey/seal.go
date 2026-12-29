@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"runtime/debug"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -66,6 +67,9 @@ func (s *seal) open(label string, secrets ...string) ([]byte, int) {
 	return nil, -1
 }
 
+// derive makes the key of a box. The 64 MB each one takes would add up until
+// the next collection, which can be more than a small container has.
 func (s *seal) derive(secret string) []byte {
+	defer debug.FreeOSMemory()
 	return argon2.IDKey([]byte(secret), s.Salt, argonPasses, argonMemory, argonLanes, chacha20poly1305.KeySize)
 }
