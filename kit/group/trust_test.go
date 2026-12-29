@@ -256,8 +256,12 @@ func TestAwayMembersCatchUpFromTheRoster(t *testing.T) {
 	waitFor(t, "bravo to catch up from alpha's roster", func() bool {
 		md, _ := memberOf(b.g, d.id)
 		_, charlie := memberOf(b.g, c.id)
-		return md.State == StateApproved && md.ApprovalFrom == a.id && !charlie
+		return md.State == StateApproved && !charlie
 	})
+	// charlie had the approval before it was taken out and may answer first.
+	if md, _ := memberOf(b.g, d.id); md.ApprovalFrom != a.id && md.ApprovalFrom != c.id {
+		t.Errorf("bravo has delta's approval from %q, want alpha or charlie", md.ApprovalFrom)
+	}
 }
 
 func TestApprovalsSurviveAReopen(t *testing.T) {
