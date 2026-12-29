@@ -86,7 +86,7 @@ If it has earned a place on your server or computer, toss a coin to your knight:
 Its address shows a short page that says what it is, and that is all of ParleyPort a browser sees. The rest is the relay setting in your apps and the container's log.
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/screenshots/parleyport-1.png"><img src=".github/assets/screenshots/parleyport-1-light.png" alt="An app's relay settings with Own relay selected and the address of a ParleyPort relay filled in" width="100%"></picture><br>
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/screenshots/parleyport-1.png"><img src=".github/assets/screenshots/parleyport-1-light.png" alt="An app's relay settings with Self-hosted selected and the address of a ParleyPort relay filled in" width="100%"></picture><br>
   An app's relay settings point at your own ParleyPort.
 </p>
 
