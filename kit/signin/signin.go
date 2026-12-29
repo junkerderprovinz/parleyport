@@ -408,6 +408,7 @@ func From(ctx context.Context) (Visitor, bool) {
 // app's own, when the visitor of r signed in moments ago. It holds the lock
 // a reset waits for, so nothing minted slips past a reset that runs at the
 // same time. It returns ErrNotFresh when the visitor has to sign in again.
+// mint may not call NewCodes, which waits for that lock.
 func (a *Auth) Mint(r *http.Request, mint func() error) error {
 	f := a.foundIn(r)
 	if !a.fresh(f) {

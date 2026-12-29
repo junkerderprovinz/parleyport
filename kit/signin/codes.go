@@ -10,7 +10,8 @@ import (
 
 // NewCodes returns fresh recovery codes from Config.Codes in place of all the
 // owner had, for an app that hands them out on a page of its own. The app
-// checks who asks. An error of Config.Codes comes back as it is.
+// checks who asks. An error of Config.Codes comes back as it is. Calling it
+// inside Mint blocks forever, because both take the same lock.
 func (a *Auth) NewCodes(ctx context.Context) ([]string, error) {
 	if a.cfg.Codes == nil {
 		return nil, errors.New("signin: Config.Codes keeps no recovery codes")
