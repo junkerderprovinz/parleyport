@@ -231,19 +231,39 @@ func (b *Box) Unlock(secret string) error {
 	if code := normalCode(secret); code != "" && b.file.Codes != nil {
 		if key, at := b.file.Codes.open("code", code); at >= 0 {
 			b.key = key
-			return b.keep(func(f *file) error {
-				if len(f.Codes.Boxes) == 1 {
-					f.Codes = nil
-					return nil
-				}
-				left := *f.Codes
-				left.Boxes = slices.Delete(slices.Clone(left.Boxes), at, at+1)
-				f.Codes = &left
-				return nil
-			})
+			return b.keep(func(f *file) error { f.dropCode(at); return nil })
 		}
 	}
 	return ErrWrong
+}
+
+// UseCode uses up a recovery code while the key is open, for an app that takes
+// one in place of the password. A password is ErrWrong here.
+func (b *Box) UseCode(secret string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.key == nil {
+		return ErrLocked
+	}
+	code := normalCode(secret)
+	if code == "" || b.file.Codes == nil {
+		return ErrWrong
+	}
+	_, at := b.file.Codes.open("code", code)
+	if at < 0 {
+		return ErrWrong
+	}
+	return b.change(func(f *file) error { f.dropCode(at); return nil })
+}
+
+func (f *file) dropCode(at int) {
+	if len(f.Codes.Boxes) == 1 {
+		f.Codes = nil
+		return
+	}
+	left := *f.Codes
+	left.Boxes = slices.Delete(slices.Clone(left.Boxes), at, at+1)
+	f.Codes = &left
 }
 
 // UnlockKey opens the box with the key itself, for somebody who kept a copy of

@@ -167,6 +167,45 @@ func TestARecoveryCodeOpensTheKeyOnce(t *testing.T) {
 	}
 }
 
+func TestACodeIsUsedUpWhileTheKeyIsOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	b := open(t, path, on("server-one"))
+	if err := b.SetPassword("", "forgotten"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := b.NewCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.UseCode("forgotten"); !errors.Is(err, ErrWrong) {
+		t.Errorf("the password as a code = %v", err)
+	}
+	if err := b.UseCode(" " + strings.ToUpper(codes[1])); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.UseCode(codes[1]); !errors.Is(err, ErrWrong) {
+		t.Errorf("the same code again = %v", err)
+	}
+	if n := b.State().Codes; n != 4 {
+		t.Errorf("%d codes left, want 4", n)
+	}
+	moved := open(t, path, on("server-two"))
+	if err := moved.UseCode(codes[2]); !errors.Is(err, ErrLocked) {
+		t.Errorf("a code for a locked key = %v", err)
+	}
+	if err := moved.Unlock(codes[1]); !errors.Is(err, ErrWrong) {
+		t.Errorf("the used code on another machine = %v", err)
+	}
+	for _, code := range []string{codes[0], codes[2], codes[3], codes[4]} {
+		if err := b.UseCode(code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.UseCode(codes[0]); !errors.Is(err, ErrWrong) {
+		t.Errorf("a code after the last one = %v", err)
+	}
+}
+
 func TestTheCodesGoWithTheLastPassword(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key.json")
 	b := open(t, path, on("server-one"))
