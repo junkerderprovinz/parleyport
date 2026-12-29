@@ -2,15 +2,17 @@ package signin
 
 import (
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/junkerderprovinz/parleyport/kit/sealedkey"
 	"github.com/junkerderprovinz/parleyport/kit/signin/internal/totp"
 )
 
-// Recovery codes are ten characters of Crockford's base32 alphabet, 50
-// bits, shown as two groups of five.
+// A recovery code of the package's own is ten characters of Crockford's
+// base32 alphabet, 50 bits, shown as two groups of five.
 const (
 	codeAlphabet = "0123456789abcdefghjkmnpqrstvwxyz"
 	codeLen      = 10
@@ -115,7 +117,12 @@ func (a *Auth) confirmTOTP(w http.ResponseWriter, r *http.Request, f *found, cod
 		return nil, err
 	}
 	acc.TOTPLast, acc.TOTPPending, acc.TOTPPendingAt = step, nil, time.Time{}
-	codes := a.newCodes(acc)
+	codes := []string{}
+	if !a.appCodes(acc) || a.cfg.Codes.CodesLeft() == 0 {
+		if codes, err = a.newCodes(acc); err != nil {
+			return nil, err
+		}
+	}
 	acc.Epoch++
 	docs := append(a.endingsOf(acc, EndTwoFactor), a.doc(kindAccount, acc.ID, acc))
 	docs = append(docs, a.newSession(w, r, f, a.reissue(r, f, acc))...)
@@ -191,28 +198,43 @@ func (a *Auth) postTOTPCodes(w http.ResponseWriter, r *http.Request, f *found) {
 		fail(w, http.StatusUnauthorized, "signInFirst")
 		return
 	}
-	if !acc.twoFactor() {
+	if !acc.twoFactor() && !a.appCodes(acc) {
 		fail(w, http.StatusConflict, "twoFactorOff")
 		return
 	}
-	codes := a.newCodes(acc)
-	if err := a.cfg.Store.Apply(r.Context(), a.doc(kindAccount, acc.ID, acc)); err != nil {
-		a.internal(w, err)
+	codes, err := a.newCodes(acc)
+	if err == nil {
+		err = a.cfg.Store.Apply(r.Context(), a.doc(kindAccount, acc.ID, acc))
+	}
+	if err != nil {
+		a.answer(w, r, f, err)
 		return
 	}
 	ok(w, map[string]any{"codes": codes})
 }
 
 // newCodes gives acc fresh recovery codes in place of every older one and
-// returns them, the only time they are shown.
-func (a *Auth) newCodes(acc *account) []string {
+// returns them, the only time they are shown. The caller holds mu.
+func (a *Auth) newCodes(acc *account) ([]string, error) {
+	if a.appCodes(acc) {
+		codes, err := a.cfg.Codes.NewCodes()
+		if errors.Is(err, sealedkey.ErrNoPassword) {
+			// Hooks.Password has not run yet, and does with the next sign-in.
+			return nil, ErrNotFresh
+		}
+		if err != nil {
+			return nil, err
+		}
+		acc.Recovery, acc.LegacyRecovery = nil, nil
+		return codes, nil
+	}
 	codes := make([]string, codeCount)
 	acc.Recovery, acc.LegacyRecovery = make([]string, codeCount), nil
 	for i := range codes {
 		codes[i] = newRecoveryCode()
 		acc.Recovery[i] = a.macHex("recovery|"+acc.ID, normalCode(codes[i]))
 	}
-	return codes
+	return codes, nil
 }
 
 // normalCode returns code in lower case without spaces and dashes when it

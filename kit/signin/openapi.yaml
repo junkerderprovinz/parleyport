@@ -102,11 +102,13 @@ paths:
   /reset:
     post:
       operationId: reset
-      summary: Set a new password with the code from the log
+      summary: Set a new password with the code from the log or a recovery code
       description: |
         Ends every session and token, removes the owner's passkeys, second
         factor and bindings to sign-in services, and pauses every service.
-        Each service needs a new test sign-in.
+        Each service needs a new test sign-in. A recovery code counts in an
+        app that keeps one set of codes for everything, and only for the
+        owner. The code from the log ends that set.
       requestBody:
         required: true
         content:
@@ -284,7 +286,10 @@ paths:
     post:
       operationId: confirmTOTP
       summary: Turn two-factor on with the first code
-      description: Ends every other session, and shows the recovery codes once.
+      description: |
+        Ends every other session, and shows the recovery codes once. The list
+        is empty for the owner of an app that keeps one set of codes for
+        everything while some of them are unused, since those go on working.
       requestBody:
         required: true
         content:
@@ -736,14 +741,14 @@ components:
                 properties:
                   step: { const: code }
     Codes:
-      description: Recovery codes, shown once.
+      description: Recovery codes, shown once. Ten, or five where the app keeps one set of codes for everything.
       content:
         application/json:
           schema:
             type: object
             required: [codes]
             properties:
-              codes: { type: array, items: { type: string }, minItems: 10, maxItems: 10 }
+              codes: { type: array, items: { type: string }, maxItems: 10 }
     WebAuthn:
       description: Options as navigator.credentials takes them, under publicKey.
       content:
@@ -912,7 +917,7 @@ components:
             owner: { type: boolean }
             password: { type: boolean }
             twoFactor: { type: boolean }
-            recoveryLeft: { type: integer }
+            recoveryLeft: { type: integer, description: "Unused recovery codes. In an app that keeps one set of codes for everything the owner can have some without two-factor." }
             fresh: { type: boolean, description: Signed in moments ago, as new lasting ways in want. }
             askPassword: { type: boolean, description: The app may ask for the password through me/confirm when a change wants a fresh sign-in. }
             pinned: { type: boolean, description: "The password is set outside the app, so changing or removing it answers pinned." }

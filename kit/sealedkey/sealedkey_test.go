@@ -441,3 +441,45 @@ func TestAFileThatCannotTellTheKeyStaysLocked(t *testing.T) {
 		t.Errorf("after a start on the machine it belongs to: %v", err)
 	}
 }
+
+func TestDroppedCodesOpenNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.json")
+	b := withPassword(t, path, on("server-one"))
+	if err := b.DropCodes(); err != nil {
+		t.Errorf("without codes = %v", err)
+	}
+	codes, err := b.NewCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := b.CodesLeft(); n != 5 {
+		t.Errorf("%d codes left, want 5", n)
+	}
+	if err := b.DropCodes(); err != nil {
+		t.Fatal(err)
+	}
+	if n := b.CodesLeft(); n != 0 {
+		t.Errorf("%d codes left, want none", n)
+	}
+	moved := open(t, path, on("server-two"))
+	if err := moved.Unlock(codes[0]); !errors.Is(err, ErrWrong) {
+		t.Errorf("a dropped code = %v", err)
+	}
+	if err := moved.DropCodes(); !errors.Is(err, ErrLocked) {
+		t.Errorf("dropping while locked = %v", err)
+	}
+}
+
+func TestACodeIsKnownHoweverItIsTyped(t *testing.T) {
+	for typed, want := range map[string]string{
+		"abcde-fghjk-mnpqr-stuvw":   "abcdefghjkmnpqrstuvw",
+		" ABCDE fghjk-MNPQR stuvw ": "abcdefghjkmnpqrstuvw",
+		"abcde-fghjk-mnpqr-stuv0":   "",
+		"abcde-fghjk":               "",
+		"":                          "",
+	} {
+		if got := NormalCode(typed); got != want {
+			t.Errorf("NormalCode(%q) = %q, want %q", typed, got, want)
+		}
+	}
+}

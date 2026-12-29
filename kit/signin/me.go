@@ -30,6 +30,9 @@ func (a *Auth) getMe(w http.ResponseWriter, r *http.Request, f *found) {
 		}
 		out.Owner, out.Password, out.TwoFactor, out.Pinned = acc.Owner, acc.hasPassword(), acc.twoFactor(), acc.pinned
 		out.RecoveryLeft = len(acc.Recovery) + len(acc.LegacyRecovery)
+		if a.appCodes(acc) {
+			out.RecoveryLeft = a.cfg.Codes.CodesLeft()
+		}
 	}
 	ok(w, out)
 }
@@ -343,6 +346,11 @@ func (a *Auth) openUp(ctx context.Context) ([]Doc, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.cfg.Codes != nil {
+		if err := a.cfg.Codes.DropCodes(); err != nil {
+			return nil, err
+		}
+	}
 	var docs []Doc
 	for _, acc := range all {
 		acc.Password, acc.LegacyPassword = "", ""
@@ -408,6 +416,7 @@ func (a *Auth) postConfirm(w http.ResponseWriter, r *http.Request, f *found) {
 	if !a.passwordAgain(w, r, acc, in.Password) {
 		return
 	}
+	a.heardPassword(ctx, acc, in.Password)
 	a.mu.Lock()
 	s := new(session)
 	err = a.load(ctx, kindSession, f.v.session, s)

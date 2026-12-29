@@ -119,6 +119,13 @@ type Config struct {
 	// from outside, such as from an environment variable. Only an app with
 	// Owner takes one.
 	PinnedPassword PinnedPassword
+	// Codes are the owner's recovery codes in an app that keeps them itself,
+	// such as in the *sealedkey.Box of its key. Each works once in place of
+	// the authenticator app or of the reset code from the log. Codes the
+	// owner already has from the package count until there are new ones.
+	// Every other account, and the owner while Codes is nil, gets codes from
+	// the package that stand in for the authenticator app alone.
+	Codes RecoveryCodes
 	// Closed, while it reports true, keeps the app closed when no account
 	// has a password, for an app that one of Services guards. Only those
 	// services then let anyone in.
@@ -135,6 +142,20 @@ type Config struct {
 	Logger *slog.Logger
 	// Now is the clock, for tests. Nil is time.Now.
 	Now func() time.Time
+}
+
+// RecoveryCodes are the recovery codes an app keeps, with the errors of
+// sealedkey. The methods run under the lock of every sign-in, so they do not
+// call the package.
+type RecoveryCodes interface {
+	// UseCode uses up a code. One that does not count is sealedkey.ErrWrong.
+	UseCode(code string) error
+	// NewCodes returns fresh codes in place of the ones so far.
+	NewCodes() ([]string, error)
+	// DropCodes ends every code.
+	DropCodes() error
+	// CodesLeft is how many codes are unused.
+	CodesLeft() int
 }
 
 // PinnedPassword is a password set outside the app. While Hash is set it is
@@ -168,10 +189,11 @@ type Hooks struct {
 	// SignedIn runs after every sign-in with the service groups the sign-in
 	// service reported.
 	SignedIn func(ctx context.Context, v Visitor, groups []string)
-	// Password runs with every password that somebody sets for account or
-	// signs in with, once it counts, for an app that locks its key with it
-	// as well. It runs for one password at a time, and not for one that was
-	// replaced meanwhile. The package keeps no password itself.
+	// Password runs with every password that somebody sets for account, signs
+	// in with or confirms a change with, once it counts, for an app that
+	// locks its key with it as well. It runs for one password at a time, and
+	// not for one that was replaced meanwhile. The package keeps no password
+	// itself.
 	Password func(ctx context.Context, account, password string)
 	// Admit runs whenever a sign-in service lets someone through, also on a
 	// silent renewal, so the app decides who comes in. An error turns them

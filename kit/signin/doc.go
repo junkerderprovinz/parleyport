@@ -44,6 +44,11 @@
 // environment variable, hands it in as Config.PinnedPassword. It closes the
 // app, the page offers no reset, and changing or removing it answers pinned.
 //
+// An app that seals its key with sealedkey hands the box in as Config.Codes.
+// The owner then has one set of recovery codes, and each code works once
+// wherever one is asked for: in place of the authenticator app, of a lost
+// password or of the password that opens the key on another machine.
+//
 // An app with accounts of its own before the package imports them once, and
 // keeps its account table in step through Hooks.Changing and the account
 // methods of Auth. Hooks.Ended and Legacy.Drop run from an outbox in the

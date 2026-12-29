@@ -296,6 +296,8 @@ func (a *Auth) answer(w http.ResponseWriter, r *http.Request, f *found, err erro
 		throttled(w, no.Retry)
 	case errors.As(err, &no):
 		fail(w, no.Status, no.Code)
+	case errors.Is(err, errBusy):
+		throttled(w, hashWait)
 	case errors.Is(err, ErrNotFresh):
 		a.notFresh(w, r, f)
 	case errors.Is(err, ErrNotFound):

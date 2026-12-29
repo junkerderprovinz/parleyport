@@ -228,7 +228,7 @@ func (b *Box) Unlock(secret string) error {
 			return b.keep(func(*file) error { return nil })
 		}
 	}
-	if code := normalCode(secret); code != "" && b.file.Codes != nil {
+	if code := NormalCode(secret); code != "" && b.file.Codes != nil {
 		if key, at := b.file.Codes.open("code", code); at >= 0 {
 			b.key = key
 			return b.keep(func(f *file) error { f.dropCode(at); return nil })
@@ -245,7 +245,7 @@ func (b *Box) UseCode(secret string) error {
 	if b.key == nil {
 		return ErrLocked
 	}
-	code := normalCode(secret)
+	code := NormalCode(secret)
 	if code == "" || b.file.Codes == nil {
 		return ErrWrong
 	}
@@ -361,7 +361,7 @@ func (b *Box) NewCodes() ([]string, error) {
 	codes, plain := make([]string, codeCount), make([]string, codeCount)
 	for i := range codes {
 		codes[i] = newCode()
-		plain[i] = normalCode(codes[i])
+		plain[i] = NormalCode(codes[i])
 	}
 	err := b.change(func(f *file) error {
 		s, err := newSeal(b.key, "code", plain...)
@@ -373,6 +373,22 @@ func (b *Box) NewCodes() ([]string, error) {
 	}
 	return codes, nil
 }
+
+// DropCodes ends every recovery code.
+func (b *Box) DropCodes() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.key == nil:
+		return ErrLocked
+	case b.file.Codes == nil:
+		return nil
+	}
+	return b.change(func(f *file) error { f.Codes = nil; return nil })
+}
+
+// CodesLeft is how many recovery codes are unused.
+func (b *Box) CodesLeft() int { return b.State().Codes }
 
 // change writes the file with edit applied and takes it over once it is in
 // place.
@@ -457,9 +473,10 @@ func newCode() string {
 	return strings.Join(groups, "-")
 }
 
-// normalCode returns code as newCode drew it without the dashes, or "" for
-// what cannot be a code.
-func normalCode(code string) string {
+// NormalCode returns the one spelling of a recovery code, however somebody
+// typed it, or "" for what cannot be one. An app that locks something of its
+// own with the codes takes it as the secret.
+func NormalCode(code string) string {
 	code = strings.ToLower(strings.NewReplacer(" ", "", "-", "").Replace(code))
 	if len(code) != codeLen || strings.Trim(code, codeAlphabet) != "" {
 		return ""

@@ -160,7 +160,7 @@ func (a *Auth) postLoginTOTP(w http.ResponseWriter, r *http.Request, f *found) {
 	}
 	a.mu.Unlock()
 	if err != nil {
-		a.internal(w, err)
+		a.answer(w, r, f, err)
 		return
 	}
 	if used == "" {
@@ -210,6 +210,11 @@ func (a *Auth) useSecondFactor(ctx context.Context, acc *account, code string, n
 				acc.LegacyRecovery = append(acc.LegacyRecovery[:i:i], acc.LegacyRecovery[i+1:]...)
 				return "recovery", nil
 			}
+		}
+	}
+	if a.appCodes(acc) {
+		if good, err := a.useAppCode(ctx, code); good || err != nil {
+			return "recovery", err
 		}
 	}
 	return "", nil

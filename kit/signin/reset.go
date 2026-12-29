@@ -105,7 +105,15 @@ func (a *Auth) postReset(w http.ResponseWriter, r *http.Request, f *found) {
 	a.mu.Lock()
 	good := a.validReset(code, now)
 	a.mu.Unlock()
+	appCode := false
 	if !good {
+		var err error
+		if appCode, err = a.resetsWithAppCode(ctx, in.Name, in.Code); err != nil {
+			a.answer(w, r, f, err)
+			return
+		}
+	}
+	if !good && !appCode {
 		a.limits.fail(perReset, key, now)
 		a.note(ctx, r, Entry{Result: "resetRefused"})
 		fail(w, http.StatusUnauthorized, "resetRefused")
@@ -118,7 +126,7 @@ func (a *Auth) postReset(w http.ResponseWriter, r *http.Request, f *found) {
 	}
 
 	a.mu.Lock()
-	if !a.validReset(code, now) {
+	if !appCode && !a.validReset(code, now) {
 		a.mu.Unlock()
 		fail(w, http.StatusUnauthorized, "resetRefused")
 		return
@@ -139,6 +147,10 @@ func (a *Auth) postReset(w http.ResponseWriter, r *http.Request, f *found) {
 		return
 	}
 	docs, removed, err := a.resetDocs(r, acc, hash)
+	if err == nil && !appCode && a.appCodes(acc) {
+		// Whoever knew the old password may have made the codes there are.
+		err = a.cfg.Codes.DropCodes()
+	}
 	if err == nil {
 		docs = append(docs, a.newSession(w, r, f, sessionOf(acc, ViaPassword, ""))...)
 		err = a.cfg.Store.Apply(ctx, docs...)
