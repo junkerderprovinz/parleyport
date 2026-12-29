@@ -34,7 +34,7 @@ func (g *Group) Roster() Roster {
 	for id, rec := range g.st.Members {
 		r.Members = append(r.Members, Member{
 			ID: id, Kind: rec.Kind, Name: rec.Name, Deployment: rec.Deployment, Address: rec.Address,
-			Key: bytes.Clone(rec.Key), State: rec.state(), LastSeen: later(rec.Seen, rec.Used), vouched: rec.Vouched,
+			Key: bytes.Clone(rec.Key), State: rec.state(), ApprovalFrom: rec.ApprovalFrom, LastSeen: later(rec.Seen, rec.Used), vouched: rec.Vouched,
 		})
 	}
 	sortMembers(r.Members)
@@ -143,7 +143,7 @@ func (g *Group) takeLocked(m Member, now time.Time) bool {
 		if used.IsZero() {
 			used = now
 		}
-		rec = record{Kind: m.Kind, Key: bytes.Clone(m.Key), Approved: approved, Vouched: m.vouched, Used: used, Seen: seen, Pinned: now}
+		rec = record{Kind: m.Kind, Key: bytes.Clone(m.Key), Approved: approved, Vouched: m.vouched, ApprovalFrom: m.ApprovalFrom, Used: used, Seen: seen, Pinned: now}
 		rec.describe(m, true)
 		if st.Members == nil {
 			st.Members = map[string]record{}
@@ -158,7 +158,7 @@ func (g *Group) takeLocked(m Member, now time.Time) bool {
 	if approved && !rec.Approved {
 		// Approving counts as use, so a key approved and passed on is not
 		// taken for idle before the device first calls.
-		rec.Approved, rec.Vouched, rec.Used, changed = true, m.vouched, now, true
+		rec.Approved, rec.Vouched, rec.ApprovalFrom, rec.Used, changed = true, m.vouched, m.ApprovalFrom, now, true
 	}
 	newer := seen.After(later(rec.Seen, rec.Used))
 	if newer {
@@ -337,10 +337,10 @@ func (g *Group) roster() roster {
 	return r
 }
 
-// merge takes from r, the roster of an approved instance, the approvals,
+// merge takes from r, the roster of the approved instance from, the approvals,
 // removals and sightings missing here, and the members that left or stepped
 // out, in their own words, since another member's word would drop one unseen.
-func (g *Group) merge(r roster) {
+func (g *Group) merge(r roster, from string) {
 	in := Roster{Removed: r.Removed}
 	g.mu.Lock()
 	for id, at := range r.Left {
@@ -366,7 +366,7 @@ func (g *Group) merge(r roster) {
 			continue
 		}
 		in.Members = append(in.Members, Member{ID: m.ID, Kind: m.Kind, Key: m.Key, State: StateApproved,
-			Name: m.Name, Deployment: m.Deployment, LastSeen: m.Seen, vouched: m.Vouched})
+			ApprovalFrom: from, Name: m.Name, Deployment: m.Deployment, LastSeen: m.Seen, vouched: m.Vouched})
 	}
 	_ = g.Import(in)
 }

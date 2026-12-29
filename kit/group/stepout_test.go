@@ -114,7 +114,7 @@ func TestARosterCannotSayAnotherMemberSteppedOut(t *testing.T) {
 		"unsigned": {Out: map[string]time.Time{b.id: at}},
 		"forged":   {Out: map[string]time.Time{b.id: at}, OutSig: map[string][]byte{b.id: make([]byte, 64)}},
 	} {
-		a.g.merge(r)
+		a.g.merge(r, b.id)
 		if got, _ := memberOf(a.g, b.id); got.Out {
 			t.Errorf("%s: alpha lists bravo out after a roster said so", name)
 		}
@@ -138,7 +138,7 @@ func TestAnOlderRosterDoesNotPutAMemberThatCameBackOutAgain(t *testing.T) {
 	b.current.Store(b.g)
 	_, _, _ = call(t, b, a, http.MethodGet, "/api/whoami", nil)
 
-	a.g.merge(stale)
+	a.g.merge(stale, a.id)
 	if m, _ := memberOf(a.g, b.id); m.Out {
 		t.Error("alpha lists bravo out again after an older roster said it stepped out")
 	}

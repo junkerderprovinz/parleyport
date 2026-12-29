@@ -102,6 +102,12 @@ func TestApprovalIsPassedOn(t *testing.T) {
 			m, _ := memberOf(other.g, d.id)
 			return m.State == StateApproved && bytes.Equal(m.Key, identity(t, "delta").Public())
 		})
+		if m, _ := memberOf(other.g, d.id); m.ApprovalFrom != a.id {
+			t.Errorf("%s has delta's approval from %q, want alpha", other.name, m.ApprovalFrom)
+		}
+	}
+	if m, _ := memberOf(a.g, d.id); m.ApprovalFrom != "" {
+		t.Errorf("alpha approved delta itself and names %q", m.ApprovalFrom)
 	}
 	// delta never called bravo, and bravo serves it all the same.
 	_, _, err := call(t, d, b, http.MethodGet, "/api/whoami", nil)
@@ -250,7 +256,7 @@ func TestAwayMembersCatchUpFromTheRoster(t *testing.T) {
 	waitFor(t, "bravo to catch up from alpha's roster", func() bool {
 		md, _ := memberOf(b.g, d.id)
 		_, charlie := memberOf(b.g, c.id)
-		return md.State == StateApproved && !charlie
+		return md.State == StateApproved && md.ApprovalFrom == a.id && !charlie
 	})
 }
 

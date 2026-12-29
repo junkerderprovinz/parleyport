@@ -88,6 +88,8 @@ type record struct {
 	Approved bool        `json:"approved"`
 	// Vouched says that Config.Vouch alone got the member approved.
 	Vouched bool `json:"vouched,omitempty"`
+	// ApprovalFrom is the instance that passed the approval on.
+	ApprovalFrom string `json:"approvalFrom,omitempty"`
 	// Used is when the key last signed a call here, Seen when the member was
 	// last reachable, each kept to within lastSeenStep.
 	Used       time.Time `json:"used"`
@@ -937,7 +939,7 @@ func (g *Group) decide(d decision, from string, now time.Time) {
 		if g.vouchedElsewhere(d.Vouched, d.ID, d.Key) {
 			return
 		}
-		_ = g.Import(Roster{Members: []Member{{ID: d.ID, Kind: d.Kind, Key: d.Key, State: StateApproved, vouched: d.Vouched}}})
+		_ = g.Import(Roster{Members: []Member{{ID: d.ID, Kind: d.Kind, Key: d.Key, State: StateApproved, ApprovalFrom: from, vouched: d.Vouched}}})
 	}
 }
 

@@ -234,6 +234,9 @@ type Member struct {
 	// Key is its member key once it signed a call here.
 	Key   ed25519.PublicKey
 	State State
+	// ApprovalFrom is the instance that passed its approval on to this one,
+	// empty for a member approved here.
+	ApprovalFrom string
 	// Out means it stepped out of the group itself. It keeps its place and
 	// is back with its next call.
 	Out bool
@@ -990,7 +993,7 @@ func (g *Group) look(now time.Time) map[string]*Member {
 	}
 	for id, rec := range g.st.Members {
 		m := get(id, rec.Kind)
-		m.Key, m.State, m.Met, m.Out = rec.Key, rec.state(), rec.Met, rec.Out != 0
+		m.Key, m.State, m.ApprovalFrom, m.Met, m.Out = rec.Key, rec.state(), rec.ApprovalFrom, rec.Met, rec.Out != 0
 		if rec.Approved {
 			m.ServedRelay = g.served[id]
 		}

@@ -98,7 +98,7 @@ func TestARosterCannotSayAnotherMemberLeft(t *testing.T) {
 		"unsigned": {Left: map[string]time.Time{b.id: at}},
 		"forged":   {Left: map[string]time.Time{b.id: at}, LeftSig: map[string][]byte{b.id: make([]byte, 64)}},
 	} {
-		a.g.merge(r)
+		a.g.merge(r, b.id)
 		if got, _ := memberOf(a.g, b.id); got.State != StateApproved {
 			t.Errorf("%s: alpha lists %+v after a roster said bravo left", name, got)
 		}
