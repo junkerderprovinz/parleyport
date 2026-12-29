@@ -163,7 +163,9 @@ paths:
         While the app is open, this sets the first password, and whoever sets
         it becomes the owner and is signed in. A change needs the current
         password and ends every other session. It works with the sign-in
-        turned off too, and signs nobody in then.
+        turned off too, and signs nobody in then. In an app that keeps one
+        set of codes for everything, current takes the owner's password or a
+        recovery code, which a refused change does not use up.
       requestBody:
         required: true
         content:

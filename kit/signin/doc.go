@@ -46,8 +46,10 @@
 //
 // An app that seals its key with sealedkey hands the box in as Config.Codes.
 // The owner then has one set of recovery codes, and each code works once
-// wherever one is asked for: in place of the authenticator app, of a lost
-// password or of the password that opens the key on another machine.
+// in place of the authenticator app, of a lost password, at the reset as
+// well as when changing it, or of the password that opens the key on another
+// machine. Confirming who is there and removing the password still take the
+// password itself.
 //
 // An app with accounts of its own before the package imports them once, and
 // keeps its account table in step through Hooks.Changing and the account

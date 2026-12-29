@@ -278,3 +278,79 @@ func TestNewCodesNeedTheAppsOwn(t *testing.T) {
 		t.Error("an app without codes of its own made some")
 	}
 }
+
+func TestACodeOfTheKeyStandsInForTheForgottenPassword(t *testing.T) {
+	box, shared := withBox(t, filepath.Join(t.TempDir(), "key.json"))
+	a := newApp(t, shared)
+	owner := a.owner()
+	codes := newSharedCodes(t, a)
+	want(t, owner.api("PATCH", "settings", map[string]bool{"signIn": false}), 200, "")
+
+	change := func(current, next string) reply {
+		return a.browser().api("PUT", "me/password", map[string]string{"current": current, "next": next})
+	}
+	want(t, change(codes[0], newPassword), 200, "")
+	want(t, change(codes[0], "one more good password"), 401, "wrongPassword")
+	if box.CodesLeft() != 4 {
+		t.Errorf("%d codes left, want the other 4", box.CodesLeft())
+	}
+	want(t, change(newPassword, "one more good password"), 200, "")
+}
+
+func TestARefusedPasswordChangeKeepsTheCode(t *testing.T) {
+	box, shared := withBox(t, filepath.Join(t.TempDir(), "key.json"))
+	a := newApp(t, shared)
+	b := a.owner()
+	codes := newSharedCodes(t, a)
+	want(t, b.api("PUT", "me/password", map[string]string{"current": codes[0], "next": ""}), 400, "passwordMissing")
+
+	hash, err := signin.HashPinned(ownerPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.PinnedPassword.Hash = hash
+	a.open()
+	want(t, a.signIn().api("PUT", "me/password", map[string]string{"current": codes[0], "next": newPassword}), 409, "pinned")
+	if box.CodesLeft() != 5 {
+		t.Errorf("%d codes left, want 5", box.CodesLeft())
+	}
+}
+
+func TestWrongCodesForThePasswordMakeTheOwnerWait(t *testing.T) {
+	_, shared := withBox(t, filepath.Join(t.TempDir(), "key.json"))
+	a := newApp(t, shared)
+	b := a.owner()
+	codes := newSharedCodes(t, a)
+	change := func(code string) reply {
+		return b.api("PUT", "me/password", map[string]string{"current": code, "next": newPassword})
+	}
+	for range 5 {
+		want(t, change("aaaaa-aaaaa-aaaaa-aaaaa"), 401, "wrongPassword")
+	}
+	want(t, change(codes[0]), 429, "throttled")
+}
+
+func TestAPasswordThatLooksLikeACodeChangesItself(t *testing.T) {
+	const lookalike = "abcde-fghjk-mnpqr-stuvw"
+	box, shared := withBox(t, filepath.Join(t.TempDir(), "key.json"))
+	a := newApp(t, shared)
+	b := a.owner()
+	newSharedCodes(t, a)
+	want(t, b.api("PUT", "me/password", map[string]string{"current": ownerPassword, "next": lookalike}), 200, "")
+	want(t, b.api("PUT", "me/password", map[string]string{"current": lookalike, "next": newPassword}), 200, "")
+	if box.CodesLeft() != 5 {
+		t.Errorf("%d codes left, want 5", box.CodesLeft())
+	}
+}
+
+func TestOnlyThePasswordConfirmsOrRemovesIt(t *testing.T) {
+	box, shared := withBox(t, filepath.Join(t.TempDir(), "key.json"))
+	a := newApp(t, shared)
+	b := a.owner()
+	codes := newSharedCodes(t, a)
+	want(t, b.api("POST", "me/confirm", map[string]string{"password": codes[0]}), 401, "wrongPassword")
+	want(t, b.api("DELETE", "me/password", map[string]string{"current": codes[0]}), 401, "wrongPassword")
+	if box.CodesLeft() != 5 {
+		t.Errorf("%d codes left, want 5", box.CodesLeft())
+	}
+}

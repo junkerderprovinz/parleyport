@@ -121,10 +121,11 @@ type Config struct {
 	PinnedPassword PinnedPassword
 	// Codes are the owner's recovery codes in an app that keeps them itself,
 	// such as in the *sealedkey.Box of its key. Each works once in place of
-	// the authenticator app or of the reset code from the log. Codes the
-	// owner already has from the package count until there are new ones.
-	// Every other account, and the owner while Codes is nil, gets codes from
-	// the package that stand in for the authenticator app alone.
+	// the authenticator app, of the reset code from the log or of the
+	// current password when it is changed. Codes the owner already has from
+	// the package count until there are new ones. Every other account, and
+	// the owner while Codes is nil, gets codes from the package that stand
+	// in for the authenticator app alone.
 	Codes RecoveryCodes
 	// Closed, while it reports true, keeps the app closed when no account
 	// has a password, for an app that one of Services guards. Only those

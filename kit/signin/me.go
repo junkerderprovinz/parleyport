@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/junkerderprovinz/parleyport/kit/sealedkey"
 	"github.com/junkerderprovinz/parleyport/kit/signin/internal/token"
 )
 
@@ -98,7 +99,19 @@ func (a *Auth) putPassword(w http.ResponseWriter, r *http.Request, f *found) {
 		fail(w, http.StatusConflict, "pinned")
 		return
 	}
-	if !a.passwordAgain(w, r, acc, in.Current) {
+	if a.guessedTooOften(w, acc) {
+		return
+	}
+	good, err := a.checkPassword(ctx, acc, in.Current)
+	if err != nil {
+		a.answer(w, r, f, err)
+		return
+	}
+	// With the sign-in off there is no reset, so a recovery code is the way
+	// past a forgotten password here.
+	byCode := !good && a.appCodes(acc) && sealedkey.NormalCode(in.Current) != ""
+	if !good && !byCode {
+		a.wrongPassword(w, r, acc)
 		return
 	}
 	hash, err := a.hashPassword(in.Next)
@@ -113,6 +126,18 @@ func (a *Auth) putPassword(w http.ResponseWriter, r *http.Request, f *found) {
 		fail(w, http.StatusUnauthorized, "signInFirst")
 		return
 	}
+	if byCode {
+		if good, err = a.useAppCode(ctx, in.Current); !good {
+			a.mu.Unlock()
+			if err != nil {
+				a.answer(w, r, f, err)
+				return
+			}
+			a.wrongPassword(w, r, acc)
+			return
+		}
+	}
+	a.limits.clear(a.guessKey(acc))
 	acc.Password, acc.LegacyPassword = hash, ""
 	acc.Epoch++
 	docs := append(a.endingsOf(acc, EndPassword), a.doc(kindAccount, acc.ID, acc))
@@ -134,17 +159,10 @@ func (a *Auth) putPassword(w http.ResponseWriter, r *http.Request, f *found) {
 // passwordAgain checks the password of the signed-in account a change asks
 // for again, under the same throttle as a sign-in.
 func (a *Auth) passwordAgain(w http.ResponseWriter, r *http.Request, acc *account, pw string) bool {
-	ctx := r.Context()
-	now := a.now()
-	key := "name:" + strings.ToLower(acc.Name)
-	if a.cfg.Owner && acc.Owner {
-		key = "name:owner"
-	}
-	if wait := a.limits.wait(perName, key, now); wait > 0 {
-		throttled(w, wait)
+	if a.guessedTooOften(w, acc) {
 		return false
 	}
-	good, err := a.checkPassword(ctx, acc, pw)
+	good, err := a.checkPassword(r.Context(), acc, pw)
 	if errors.Is(err, errBusy) {
 		throttled(w, hashWait)
 		return false
@@ -154,13 +172,36 @@ func (a *Auth) passwordAgain(w http.ResponseWriter, r *http.Request, acc *accoun
 		return false
 	}
 	if !good {
-		a.limits.fail(perName, key, now)
-		a.note(ctx, r, Entry{Account: acc.ID, Name: acc.Name, Via: ViaPassword, Result: "wrongPassword"})
-		fail(w, http.StatusUnauthorized, "wrongPassword")
+		a.wrongPassword(w, r, acc)
 		return false
 	}
-	a.limits.clear(key)
+	a.limits.clear(a.guessKey(acc))
 	return true
+}
+
+// guessKey is what the wrong passwords for acc count under, the same as at
+// the sign-in.
+func (a *Auth) guessKey(acc *account) string {
+	if a.cfg.Owner && acc.Owner {
+		return "name:owner"
+	}
+	return "name:" + strings.ToLower(acc.Name)
+}
+
+// guessedTooOften reports whether the next guess at acc's password has to
+// wait, and answers so.
+func (a *Auth) guessedTooOften(w http.ResponseWriter, acc *account) bool {
+	wait := a.limits.wait(perName, a.guessKey(acc), a.now())
+	if wait > 0 {
+		throttled(w, wait)
+	}
+	return wait > 0
+}
+
+func (a *Auth) wrongPassword(w http.ResponseWriter, r *http.Request, acc *account) {
+	a.limits.fail(perName, a.guessKey(acc), a.now())
+	a.note(r.Context(), r, Entry{Account: acc.ID, Name: acc.Name, Via: ViaPassword, Result: "wrongPassword"})
+	fail(w, http.StatusUnauthorized, "wrongPassword")
 }
 
 // firstPassword sets the password that closes an open app. Whoever sets it
