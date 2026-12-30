@@ -1,5 +1,5 @@
-// Package components names the programs the kit brings along that an app
-// lists in its components card, with the version the build carries, the
+// Package components names ParleyPort and the programs its kit brings along,
+// for an app's components card, with the version the build carries, the
 // licence and what each is for, in English and German.
 package components
 
@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 )
 
 // Component is one row of the card.
@@ -50,6 +51,16 @@ var known = []struct {
 			"de": "Versiegelt Aufrufe und gespeicherte Zugänge für das Gerät, für das sie bestimmt sind, mit post-quanten-sicheren Schlüsseln.",
 		},
 	}},
+	{"github.com/junkerderprovinz/parleyport", Component{
+		Name:       "ParleyPort",
+		RepoURL:    "https://github.com/junkerderprovinz/parleyport",
+		License:    "AGPL-3.0",
+		LicenseURL: "https://github.com/junkerderprovinz/parleyport/blob/main/LICENSE",
+		Hint: map[string]string{
+			"en": "Pairs your devices and connects them with each other.",
+			"de": "Koppelt deine Geräte und verbindet sie miteinander.",
+		},
+	}},
 }
 
 // List is every component the running build carries.
@@ -58,17 +69,24 @@ func List() []Component {
 	if !ok {
 		return nil
 	}
+	return listed(info)
+}
+
+func listed(info *debug.BuildInfo) []Component {
+	// ParleyPort's own helpers carry it as the main module, an app as a
+	// dependency.
+	mods := append([]*debug.Module{&info.Main}, info.Deps...)
 	var out []Component
 	for _, k := range known {
-		for _, dep := range info.Deps {
-			if dep.Replace != nil {
-				dep = dep.Replace
+		for _, m := range mods {
+			if m.Replace != nil {
+				m = m.Replace
 			}
-			if dep.Path != k.module {
+			if m.Path != k.module {
 				continue
 			}
 			c := k.Component
-			c.Build, c.Version = dep.Version, released(dep.Version)
+			c.Build, c.Version = m.Version, released(m.Version)
 			out = append(out, c)
 		}
 	}
@@ -77,10 +95,10 @@ func List() []Component {
 
 // released is the release a module version stands for: the version itself
 // for a release, the release before it for a pseudo-version made after one,
-// and "" for one made before any.
+// and "" for one made before any or for a build without a version.
 func released(v string) string {
 	if !module.IsPseudoVersion(v) {
-		return v
+		return semver.Canonical(v)
 	}
 	base, err := module.PseudoVersionBase(v)
 	if err != nil {

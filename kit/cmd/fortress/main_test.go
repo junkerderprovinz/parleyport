@@ -557,7 +557,7 @@ func TestAPluginJoiningAfterARemovalIsToldToWaitForTheNewPhrase(t *testing.T) {
 	}
 }
 
-func TestComponentsListsYggdrasilAndAgeWithoutAMembership(t *testing.T) {
+func TestComponentsListsTheKitsProgramsWithoutAMembership(t *testing.T) {
 	code, out, stderr := cli(t, "", "components", "-json")
 	var list []components.Component
 	if code != 0 || json.Unmarshal([]byte(out), &list) != nil {
@@ -567,7 +567,8 @@ func TestComponentsListsYggdrasilAndAgeWithoutAMembership(t *testing.T) {
 	for _, c := range list {
 		names[c.Name] = c.Version
 	}
-	if names["Yggdrasil"] == "" || names["age"] == "" {
+	_, itself := names["ParleyPort"]
+	if names["Yggdrasil"] == "" || names["age"] == "" || !itself {
 		t.Errorf("components -json = %s", out)
 	}
 	code, out, _ = cli(t, "", "components", "-lang", "de")

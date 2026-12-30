@@ -2,6 +2,7 @@ package components
 
 import (
 	"encoding/json"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -29,12 +30,38 @@ func TestTheListNamesYggdrasilAndAgeWithTheVersionsTheBuildCarries(t *testing.T)
 	}
 }
 
+func TestParleyPortStandsLastInItsOwnList(t *testing.T) {
+	list := List()
+	if len(list) != 3 {
+		t.Fatalf("List() = %+v, want Yggdrasil, age and ParleyPort", list)
+	}
+	pp := list[2]
+	if pp.Name != "ParleyPort" || pp.License == "" || pp.LicenseURL == "" || pp.RepoURL == "" || pp.Hint["en"] == "" || pp.Hint["de"] == "" {
+		t.Errorf("the last row = %+v, want ParleyPort with every field", pp)
+	}
+}
+
+func TestAnAppAndTheFortressHelperBothNameParleyPort(t *testing.T) {
+	const path = "github.com/junkerderprovinz/parleyport"
+	for name, info := range map[string]*debug.BuildInfo{
+		"as a dependency": {Main: debug.Module{Path: "example.org/app", Version: "v3.0.0"}, Deps: []*debug.Module{{Path: path, Version: "v1.6.8"}}},
+		"as the program":  {Main: debug.Module{Path: path, Version: "v1.6.8+dirty"}},
+	} {
+		got := listed(info)
+		if len(got) != 1 || got[0].Name != "ParleyPort" || got[0].Version != "v1.6.8" {
+			t.Errorf("%s: %+v, want ParleyPort v1.6.8", name, got)
+		}
+	}
+}
+
 func TestAPseudoVersionNamesTheReleaseBeforeIt(t *testing.T) {
 	for in, want := range map[string]string{
 		"v0.5.16-0.20261204003708-324425816798":    "v0.5.15",
 		"v1.4.0":                                   "v1.4.0",
 		"v0.0.0-20261204015354-0ac68a5f73bf":       "",
 		"v1.2.0-pre.0.20260101000000-abcdefabcdef": "v1.2.0-pre",
+		"v1.4.0+dirty":                             "v1.4.0",
+		"(devel)":                                  "",
 	} {
 		if got := released(in); got != want {
 			t.Errorf("released(%q) = %q, want %q", in, got, want)
